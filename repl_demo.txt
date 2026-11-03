@@ -1,0 +1,33 @@
+# Start with: make repl
+# Then: telnet 127.0.0.1 9000
+
+:modules
+:globals
+
+1 + 2 * 3
+7.0 / 2
+counter
+bump_counter()
+counter
+mul_double(2.5, 4)
+
+int x = 10;
+x = x * 4;
+x
+
+double d = 5;
+d / 2.0
+
+int twice(int value) {
+    return value * 2;
+}
+
+twice(10)
+twice(11)
+twice(12)
+twice(13)
+twice(14)
+:jit
+:functions
+:heap
+:tasks

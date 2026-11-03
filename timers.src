@@ -1,0 +1,11 @@
+export int on_fast_timer()
+{
+    print("fast timer");
+    return 0;
+}
+
+export int on_slow_timer()
+{
+    print("slow timer");
+    return 0;
+}

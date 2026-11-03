@@ -1,0 +1,8 @@
+import { b_value } from "./cycle_b.src";
+
+export int a_value = 10;
+
+export int cycle_sum()
+{
+    return a_value + b_value;
+}

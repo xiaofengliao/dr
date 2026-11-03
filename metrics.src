@@ -1,0 +1,11 @@
+import { counter, bump_counter } from "./math.src";
+
+export int read_counter()
+{
+    return counter;
+}
+
+export int bump_through_metrics()
+{
+    return bump_counter();
+}

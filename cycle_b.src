@@ -1,0 +1,8 @@
+import { a_value } from "./cycle_a.src";
+
+export int b_value = 20;
+
+export int read_a_from_b()
+{
+    return a_value;
+}

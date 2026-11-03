@@ -1,0 +1,68 @@
+import { counter, bump_counter, hot_mul, mul_double } from "./math.src";
+import { read_counter, bump_through_metrics } from "./metrics.src";
+import { native_add, native_strlen, native_greet, native_scale } from "./native_api.src";
+import { on_fast_timer, on_slow_timer } from "./timers.src";
+import { cycle_sum } from "./cycle_a.src";
+
+int main()
+{
+    print("== heap / array ==");
+    int[] numbers = [10, 20, 30];
+    int[] alias = numbers;
+    alias[1] = 99;
+    print(numbers);
+
+    string hello = "Hello, " + "VM";
+    print(hello);
+
+    double[] samples = [1.5, 2.5, 3.5];
+    print(samples);
+
+    print("== arithmetic ==");
+    print(6 * 7);
+    print(7 / 2);
+    print(7.0 / 2);
+    print(mul_double(2.5, 4));
+    double promoted = 5;
+    print(promoted / 2.0);
+
+    print("== modules / live binding ==");
+    print(counter);
+    print(bump_counter());
+    print(counter);
+    print(read_counter());
+    print(bump_through_metrics());
+    print(counter);
+    print(cycle_sum());
+
+    print("== if / else ==");
+    if (numbers[1] > 50) {
+        print("large");
+    }
+    else {
+        print("small");
+    }
+
+    print("== ffi ==");
+    print(native_add(7, 8));
+    print(native_strlen("foreign"));
+    print(native_greet("VM"));
+    print(native_scale(3.0, 2.5));
+
+    print("== baseline jit ==");
+    int n = 6;
+    int total = 1;
+
+    while (n > 0) {
+        total = hot_mul(total, 2);
+        n = n - 1;
+    }
+
+    print(total);
+
+    print("== event loop ==");
+    print("sync start");
+    setTimeout(on_slow_timer, 20);
+    setTimeout(on_fast_timer, 5);
+    print("sync end");
+}

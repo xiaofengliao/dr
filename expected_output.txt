@@ -1,0 +1,32 @@
+== heap / array ==
+[10, 99, 30]
+Hello, VM
+[1.5, 2.5, 3.5]
+== arithmetic ==
+42
+3
+3.5
+10
+2.5
+== modules / live binding ==
+1
+2
+2
+2
+3
+3
+30
+== if / else ==
+large
+== ffi ==
+15
+7
+native hello, VM
+7.5
+== baseline jit ==
+64
+== event loop ==
+sync start
+sync end
+fast timer
+slow timer

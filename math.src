@@ -1,0 +1,17 @@
+export int counter = 1;
+
+export int bump_counter()
+{
+    counter = counter + 1;
+    return counter;
+}
+
+export int hot_mul(int a, int b)
+{
+    return a * b;
+}
+
+export double mul_double(double a, double b)
+{
+    return a * b;
+}
