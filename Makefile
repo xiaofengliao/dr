@@ -1,42 +1,66 @@
 CXX = g++
 CXXFLAGS = -std=c++17 -Wall -Wextra -Wpedantic -O2
+CPPFLAGS += -Isrc/compiler -Ibuild/generated
 VM_LIBS = -lasmjit -lffi -luv -pthread -ldl
 
+COMMON_OBJECTS = build/frontend.o build/codegen.o build/parser.tab.o build/lexer.yy.o
+
+.PHONY: all compiler assembler vm libnative_test.so run repl runtime-tests clean
 all: compiler assembler vm libnative_test.so
 
-parser.tab.cpp parser.tab.h: parser.y ast.h
-	bison --defines=parser.tab.h -o parser.tab.cpp parser.y
+compiler: build/compiler
+assembler: build/assembler
+vm: build/vm
+libnative_test.so: build/libnative_test.so
 
-lexer.yy.cpp: lexer.l parser.tab.h
-	flex -o lexer.yy.cpp lexer.l
+build build/generated:
+	mkdir -p $@
 
-compiler: compiler.cpp frontend.cpp frontend.h codegen.cpp codegen.h ast.h parser.tab.cpp lexer.yy.cpp
-	$(CXX) $(CXXFLAGS) compiler.cpp frontend.cpp codegen.cpp parser.tab.cpp lexer.yy.cpp -o compiler
+build/generated/parser.tab.cpp build/generated/parser.tab.h &: src/compiler/parser.y | build/generated
+	bison --defines=build/generated/parser.tab.h -o build/generated/parser.tab.cpp $<
 
-assembler: assembler.cpp
-	$(CXX) $(CXXFLAGS) assembler.cpp -o assembler
+build/generated/lexer.yy.cpp: src/compiler/lexer.l | build/generated
+	flex -o $@ $<
 
-vm: vm.cpp frontend.cpp frontend.h codegen.cpp codegen.h ast.h parser.tab.cpp lexer.yy.cpp
-	$(CXX) $(CXXFLAGS) vm.cpp frontend.cpp codegen.cpp parser.tab.cpp lexer.yy.cpp -o vm $(VM_LIBS)
+build/lexer.yy.o: build/generated/parser.tab.h
 
-libnative_test.so: native_test.cpp
-	$(CXX) $(CXXFLAGS) -fPIC -shared native_test.cpp -o libnative_test.so
+build/%.o: build/generated/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-run: all
-	./compiler program.src program.s
-	./assembler program.s program.b
-	SVM_JIT_TRACE=1 ./vm program.b
+build/%.o: src/compiler/%.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -c $< -o $@
 
-repl: all
-	./compiler program.src program.s
-	./assembler program.s program.b
-	SVM_JIT_TRACE=1 ./vm program.b --repl 9000
+build/compiler: build/compiler.o $(COMMON_OBJECTS)
+	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
+
+build/assembler: src/assembler/assembler.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $< -o $@
+
+build/vm: src/vm/vm.cpp $(COMMON_OBJECTS)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ $(VM_LIBS)
+
+build/libnative_test.so: examples/native_test.cpp | build
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) -fPIC -shared $< -o $@
+
+build/program.s: build/compiler $(wildcard examples/*.src)
+	$< examples/program.src $@
+
+build/program.b: build/assembler build/program.s
+	$< build/program.s $@
+
+run: all build/program.b
+	SVM_JIT_TRACE=1 ./build/vm build/program.b
+
+repl: all build/program.b
+	SVM_JIT_TRACE=1 ./build/vm build/program.b --repl 9000
 
 runtime-tests: assembler vm
-	./assembler tests/core_runtime.s tests/core_runtime.b
-	./vm tests/core_runtime.b
-	./assembler tests/cycle_runtime.s tests/cycle_runtime.b
-	./vm tests/cycle_runtime.b
+	./build/assembler tests/core_runtime.s build/core_runtime.b
+	./build/vm build/core_runtime.b
+	./build/assembler tests/cycle_runtime.s build/cycle_runtime.b
+	./build/vm build/cycle_runtime.b
 
 clean:
-	rm -f compiler assembler vm libnative_test.so parser.tab.cpp parser.tab.h lexer.yy.cpp program.s program.b tests/*.b
+	rm -rf build
+
+-include $(wildcard build/*.d)

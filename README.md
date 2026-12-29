@@ -8,6 +8,18 @@ This version is based on the previous Heap + FFI + libuv Event Loop + Baseline J
 2. multiplication and division;
 3. a real `double` runtime type (including `double[]` and FFI double arguments/results).
 
+## Project layout
+
+| Directory | Contents |
+| --- | --- |
+| `src/compiler/` | Compiler driver, AST, Flex/Bison grammar, frontend and code generator shared with the REPL |
+| `src/assembler/` | Text bytecode assembler |
+| `src/vm/` | Interpreter, JIT, FFI, event loop and REPL |
+| `examples/` | Sample modules, native library source and REPL demo |
+| `tests/` | Hand-written runtime tests and expected sample output |
+| `docs/` | [Architecture](docs/ARCHITECTURE.md), [modules](docs/MODULES.md) and [remote REPL](docs/REMOTE_REPL.md) |
+| `build/` | Generated files, objects, executables, shared library and bytecode. Removed by `make clean`. |
+
 ## Dependencies
 
 Ubuntu/Debian-style packages:
@@ -16,9 +28,11 @@ Ubuntu/Debian-style packages:
 sudo apt install build-essential bison flex libffi-dev libuv1-dev libasmjit-dev
 ```
 
-The JIT currently targets x86-64.
+The build uses GNU Make 4.3 or newer for grouped Bison outputs. The JIT targets x86-64.
 
 ## Build and run
+
+Run the commands from the repository root. The sample loads `./build/libnative_test.so` relative to the working directory.
 
 ```bash
 make clean
@@ -26,7 +40,7 @@ make
 make run
 ```
 
-`program.src` is the entry module. The compiler recursively discovers its imports:
+`examples/program.src` is the entry module. The compiler recursively discovers its imports:
 
 ```text
 program.src
@@ -39,12 +53,14 @@ program.src
 
 The compiler emits one SVM6 module package; modules remain distinct inside the bytecode/binary.
 
-Expected stdout is in `expected_output.txt`.
+Compare stdout with [tests/expected_output.txt](tests/expected_output.txt).
 
-Enable JIT trace:
+To run the same steps manually after `make` (with JIT tracing enabled):
 
 ```bash
-SVM_JIT_TRACE=1 ./vm program.b
+./build/compiler examples/program.src build/program.s
+./build/assembler build/program.s build/program.b
+SVM_JIT_TRACE=1 ./build/vm build/program.b
 ```
 
 The sample repeatedly calls imported `math.src::hot_mul`, so after the hot threshold you should see a stderr line similar to:
@@ -65,7 +81,7 @@ Then in another terminal:
 telnet 127.0.0.1 9000
 ```
 
-See `REMOTE_REPL.md`.
+See the [REPL guide](docs/REMOTE_REPL.md) and [demo commands](examples/repl_demo.txt).
 
 ## Module syntax
 
@@ -84,16 +100,16 @@ export int mul(int a, int b)
 import { counter, mul } from "./math.src";
 ```
 
-Read `MODULES.md` before studying the implementation. The important path is:
+Read [the module guide](docs/MODULES.md) before studying the implementation. The important path is:
 
 ```text
-compiler.cpp
+src/compiler/compiler.cpp
   resolve/cache/build interfaces
-      -> codegen.cpp
+      -> src/compiler/codegen.cpp
          emit module-local bytecode + imports/exports
-      -> assembler.cpp
+      -> src/assembler/assembler.cpp
          serialize SVM6 ModuleRecords
-      -> vm.cpp
+      -> src/vm/vm.cpp
          load -> linkModules() -> evaluateModule()
 ```
 
@@ -113,17 +129,7 @@ compiler.cpp
 The `tests/` directory contains hand-written SVM6 bytecode that bypasses Flex/Bison. This is useful for studying/testing assembler + linker + VM independently.
 
 ```bash
-./assembler tests/core_runtime.s tests/core_runtime.b
-./vm tests/core_runtime.b
+make runtime-tests
 ```
 
-## Local verification performed for this package
-
-In the artifact environment I could compile-check `codegen.cpp`, `compiler.cpp`, `assembler.cpp`, `frontend.cpp` and `vm.cpp` (the external runtime APIs were syntax-checked with API-shape stubs because those dev packages are not installed there).
-
-I also actually executed the SVM6 assembler + VM core using runtime stubs for two tests that do not call FFI/libuv/JIT machine code:
-
-- two-module live binding + double arithmetic: `1, 2, 2, 10, 3, 3.5`;
-- circular `A -> B -> A` module graph: `30`.
-
-The full real Flex/Bison + libffi + libuv + AsmJit build still needs to be compiled on a machine with those development packages installed.
+See [tests/README.md](tests/README.md) for individual commands and expected output.

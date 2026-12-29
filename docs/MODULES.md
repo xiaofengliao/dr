@@ -38,7 +38,7 @@ These simplify syntax/ecosystem rules while preserving the runtime mechanisms wo
 
 ## 1. Resolve
 
-`compiler.cpp` resolves an import relative to the importing source file and canonicalizes the path.
+`src/compiler/compiler.cpp` resolves an import relative to the importing source file and canonicalizes the path.
 
 ```text
 /project/main.src + ./math.src
@@ -79,7 +79,7 @@ Module
   functions[]
 ```
 
-`program.b` is therefore a module package/container, not one flattened function table.
+`build/program.b` is therefore a module package/container, not one flattened function table.
 
 ## 4. Link
 
