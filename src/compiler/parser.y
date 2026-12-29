@@ -1,8 +1,22 @@
 %code requires {
 #include "ast.h"
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
+
+// Keep YYSTYPE trivial. Only a named class owns a token buffer.
+struct ParsedType {
+    ValueType::Kind kind;
+    char* name;
+
+    ValueType take() {
+        if (!name) return kind;
+        ValueType type{std::string(name)};
+        std::free(name);
+        return type;
+    }
+};
 }
 
 %{
@@ -32,7 +46,9 @@ static std::string takeText(char* text)
     int32_t intValue;
     double doubleValue;
     char* text;
-    ValueType type;
+    ParsedType type;
+    ClassDecl* classDecl;
+    FunctionDecl* function;
     Expr* expr;
     Stmt* stmt;
     BlockStmt* block;
@@ -47,13 +63,16 @@ static std::string takeText(char* text)
 %token <intValue> NUMBER
 %token <doubleValue> DOUBLE_NUMBER
 %token <text> IDENTIFIER STRING_LITERAL
+%token CLASS NEW THIS
 %token INT DOUBLE STRING WHILE IF ELSE RETURN PRINT NATIVE FROM SYMBOL IMPORT EXPORT
 
 %type <type> type
+%type <classDecl> class_body
 %type <expr> expression primary atom
 %type <stmt> statement
 %type <block> block
-%type <declaration> declaration function native_declaration global_declaration import_declaration exportable_declaration
+%type <function> function
+%type <declaration> declaration native_declaration global_declaration import_declaration exportable_declaration
 %type <parameters> parameter_list parameter_list_opt
 %type <arguments> argument_list argument_list_opt
 %type <statements> statement_list
@@ -93,8 +112,35 @@ declaration
         $2->exported = true;
         $$ = $2;
     }
+    | class_body '}' {
+        $$ = $1;
+    }
     | import_declaration {
         $$ = $1;
+    }
+    ;
+
+class_body
+    : CLASS IDENTIFIER '{' {
+        $$ = new ClassDecl();
+        $$->layout.name = takeText($2);
+        $$->line = @1.first_line;
+    }
+    | class_body type IDENTIFIER ';' {
+        $$ = $1;
+        $$->layout.fields.push_back({$2.take(), takeText($3), @2.first_line});
+    }
+    | class_body function {
+        $$ = $1;
+        $$->addMethod($2);
+    }
+    | class_body IDENTIFIER '(' parameter_list_opt ')' block {
+        $$ = $1;
+        std::string name = takeText($2);
+        auto* ctor = new FunctionDecl(ValueType(name), name, $4, $6);
+        ctor->line = @2.first_line;
+        ctor->constructor = true;
+        $$->addMethod(ctor);
     }
     ;
 
@@ -130,47 +176,50 @@ import_name_list
 
 function
     : type IDENTIFIER '(' parameter_list_opt ')' block {
-        $$ = new FunctionDecl($1, takeText($2), $4, $6);
+        $$ = new FunctionDecl($1.take(), takeText($2), $4, $6);
         $$->line = @1.first_line;
     }
     ;
 
 native_declaration
     : NATIVE type IDENTIFIER '(' parameter_list_opt ')' FROM STRING_LITERAL SYMBOL STRING_LITERAL ';' {
-        $$ = new NativeDecl($2, takeText($3), $5, takeText($8), takeText($10));
+        $$ = new NativeDecl($2.take(), takeText($3), $5, takeText($8), takeText($10));
         $$->line = @1.first_line;
     }
     ;
 
 global_declaration
     : type IDENTIFIER ';' {
-        $$ = new GlobalDecl($1, takeText($2), nullptr);
+        $$ = new GlobalDecl($1.take(), takeText($2), nullptr);
         $$->line = @1.first_line;
     }
     | type IDENTIFIER '=' expression ';' {
-        $$ = new GlobalDecl($1, takeText($2), $4);
+        $$ = new GlobalDecl($1.take(), takeText($2), $4);
         $$->line = @1.first_line;
     }
     ;
 
 type
-    : INT {
-        $$ = ValueType::INT;
+    : IDENTIFIER {
+        $$ = {ValueType::INSTANCE, $1};
+    }
+    | INT {
+        $$ = {ValueType::INT, nullptr};
     }
     | DOUBLE {
-        $$ = ValueType::DOUBLE;
+        $$ = {ValueType::DOUBLE, nullptr};
     }
     | STRING {
-        $$ = ValueType::STRING;
+        $$ = {ValueType::STRING, nullptr};
     }
     | INT '[' ']' {
-        $$ = ValueType::INT_ARRAY;
+        $$ = {ValueType::INT_ARRAY, nullptr};
     }
     | DOUBLE '[' ']' {
-        $$ = ValueType::DOUBLE_ARRAY;
+        $$ = {ValueType::DOUBLE_ARRAY, nullptr};
     }
     | STRING '[' ']' {
-        $$ = ValueType::STRING_ARRAY;
+        $$ = {ValueType::STRING_ARRAY, nullptr};
     }
     ;
 
@@ -186,11 +235,11 @@ parameter_list_opt
 parameter_list
     : type IDENTIFIER {
         $$ = new std::vector<Parameter>();
-        $$->push_back({$1, takeText($2), @1.first_line});
+        $$->push_back({$1.take(), takeText($2), @1.first_line});
     }
     | parameter_list ',' type IDENTIFIER {
         $$ = $1;
-        $$->push_back({$3, takeText($4), @3.first_line});
+        $$->push_back({$3.take(), takeText($4), @3.first_line});
     }
     ;
 
@@ -213,19 +262,15 @@ statement_list
 
 statement
     : type IDENTIFIER ';' {
-        $$ = new VarDeclStmt($1, takeText($2), nullptr);
+        $$ = new VarDeclStmt($1.take(), takeText($2), nullptr);
         $$->line = @1.first_line;
     }
     | type IDENTIFIER '=' expression ';' {
-        $$ = new VarDeclStmt($1, takeText($2), $4);
+        $$ = new VarDeclStmt($1.take(), takeText($2), $4);
         $$->line = @1.first_line;
     }
-    | IDENTIFIER '=' expression ';' {
-        $$ = new AssignStmt(takeText($1), $3);
-        $$->line = @1.first_line;
-    }
-    | IDENTIFIER '[' expression ']' '=' expression ';' {
-        $$ = new IndexAssignStmt(takeText($1), $3, $6);
+    | primary '=' expression ';' {
+        $$ = new AssignStmt($1, $3);
         $$->line = @1.first_line;
     }
     | WHILE '(' expression ')' block {
@@ -284,6 +329,14 @@ primary
     : atom {
         $$ = $1;
     }
+    | primary '.' IDENTIFIER {
+        $$ = new FieldExpr($1, takeText($3));
+        $$->line = @2.first_line;
+    }
+    | primary '.' IDENTIFIER '(' argument_list_opt ')' {
+        $$ = new CallExpr(takeText($3), $5, $1);
+        $$->line = @2.first_line;
+    }
     | primary '[' expression ']' {
         $$ = new IndexExpr($1, $3);
         $$->line = @2.first_line;
@@ -291,7 +344,15 @@ primary
     ;
 
 atom
-    : NUMBER {
+    : NEW IDENTIFIER '(' argument_list_opt ')' {
+        $$ = new NewExpr(takeText($2), $4);
+        $$->line = @1.first_line;
+    }
+    | THIS {
+        $$ = new VariableExpr("this");
+        $$->line = @1.first_line;
+    }
+    | NUMBER {
         $$ = new NumberExpr($1);
         $$->line = @1.first_line;
     }

@@ -1,0 +1,33 @@
+class Node {
+    Node next;
+    Payload data;
+}
+
+class Payload {
+    double weight;
+    string label;
+    int[] values;
+}
+
+Node root = new Node();
+
+int update(Node n) {
+    n.data.values[1] = 42;
+    n.data.weight = 7;
+    return n.data.values[1];
+}
+
+int main() {
+    print(root.next);
+    root.next = root;
+    root.data = new Payload();
+    print(root.data.values);
+    print(root.data.label + "default");
+    print(root.data.weight);
+    root.data.values = [1, 2];
+    print(update(root.next));
+    print(root.data.weight / 2);
+    print(root.data.values);
+    print(new Node());
+    return 0;
+}

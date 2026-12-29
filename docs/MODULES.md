@@ -1,6 +1,6 @@
-# SVM6 module system
+# Modules in dr and SimpleVM bytecode
 
-This version intentionally implements a small **ESM-like static module system**, not textual `#include` and not Python/Lua-style runtime module-object lookup.
+The **dr** language uses an **ESM-like static module system**. Each source file defines a module with explicit imports and exports.
 
 ## Source syntax
 
@@ -63,7 +63,9 @@ program.src
 
 A first pass records exported interfaces. A second pass type-checks/compiles each module using those interfaces. This permits circular dependency graphs because symbol discovery does not require module execution.
 
-## 3. SVM6 stores ModuleRecords
+## 3. Module records in SVM6 and SVM7
+
+Classes are local to a module. If any module declares a class, the assembler writes SVM7 and includes a class table in every module, possibly empty. A table entry stores the class name, field count and ordered pairs of field names and types. Type code `C:Person` encodes an instance tag followed by the name `Person` in the binary. SVM6 omits the table and keeps its original type codes.
 
 The textual and binary formats contain distinct modules:
 
@@ -72,6 +74,7 @@ Module
   id
   initFunction
   mainFunction
+  classes[]   (SVM7 only)
   globals[]
   imports[]
   exports[]

@@ -1,0 +1,28 @@
+class Person {
+    string name;
+    int age;
+
+    Person(string name, int age) {
+        this.name = name;
+        this.age = age;
+    }
+
+    int getAge() {
+        return this.age;
+    }
+
+    int grow() {
+        this.age = this.age + 1;
+        return this.getAge();
+    }
+}
+
+int main() {
+    Person alice = new Person("Alice", 18);
+    Person bob = new Person("Bob", 25);
+    print(alice.name);
+    print(alice.getAge());
+    print(alice.grow());
+    print(bob.getAge());
+    return 0;
+}

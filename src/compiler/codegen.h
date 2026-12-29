@@ -59,6 +59,7 @@ struct CompiledExport {
 };
 
 struct CompiledModule {
+    std::vector<ClassLayout> classes;
     std::string id;
     uint32_t initFunction = 0;
     int32_t mainFunction = -1;
@@ -112,6 +113,7 @@ struct ReplGlobalSymbol {
 };
 
 struct ReplCompileEnvironment {
+    std::vector<ClassLayout> classes;
     std::vector<ReplFunctionSymbol> functions;
     std::vector<ReplNativeSymbol> natives;
     std::vector<ReplGlobalSymbol> globals;
@@ -132,8 +134,11 @@ class CodeGenerator {
 public:
     CompiledModule generateModule(const Program& program, const std::string& moduleId, bool entryModule,
         const ModuleCompileEnvironment& environment);
+    std::vector<CompiledFunction> generateDynamicClass(const ClassDecl& cls,
+        const ReplCompileEnvironment& environment, uint32_t firstIndex);
     CompiledFunction generateDynamicFunction(const FunctionDecl& function, const ReplCompileEnvironment& environment);
     CompiledReplFragment generateReplFragment(const FunctionDecl& function, const ReplCompileEnvironment& environment);
+    static void validateClass(const ClassLayout& layout, const std::vector<ClassLayout>& classes);
     static void writeBytecode(const CompiledProgram& program, const std::string& filename);
 
 private:
@@ -162,6 +167,14 @@ private:
         bool imported = false;
     };
 
+    int32_t classIndex(const std::string& name, int line) const;
+    void checkType(const ValueType& type, int line, bool exported = false) const;
+    const FieldInfo& compileReceiver(const FieldExpr& field, int32_t& slot);
+    void compileDefault(const ValueType& type, int line);
+    void registerFunction(const FunctionDecl& function, uint32_t index);
+    void registerMethods(const ClassDecl& cls, uint32_t firstIndex);
+    ValueType compileFunctionCall(const CallExpr& call, const std::string& name,
+        const FunctionSymbol& function, bool hasReceiver);
     void resetState();
     void buildModuleSymbolTables(const Program& program, const ModuleCompileEnvironment& environment, bool entryModule);
     void loadReplEnvironment(const ReplCompileEnvironment& environment);
@@ -193,6 +206,7 @@ private:
     std::unordered_map<std::string, NativeSymbol> natives_;
     std::unordered_map<std::string, LocalSymbol> locals_;
     std::unordered_map<std::string, GlobalSymbol> globals_;
+    std::vector<ClassLayout> classes_;
     std::vector<const FunctionDecl*> functionOrder_;
     std::vector<const NativeDecl*> nativeOrder_;
     std::vector<const GlobalDecl*> globalOrder_;

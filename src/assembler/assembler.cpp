@@ -7,52 +7,12 @@
 #include <string>
 #include <vector>
 
-enum class OpCode : uint8_t {
-    PUSH = 1,
-    PUSH_STRING,
-    LOAD,
-    STORE,
-    ADD,
-    SUB,
-    GT,
-    JMP,
-    JMP_IF_FALSE,
-    CALL,
-    RETURN,
-    PRINT,
-    HALT,
-    NEW_ARRAY,
-    GET_INDEX,
-    SET_INDEX,
-    PUSH_FUNCTION,
-    CALL_NATIVE,
-    SET_TIMEOUT,
-    POP,
-    LOAD_GLOBAL,
-    STORE_GLOBAL,
-    PUSH_DOUBLE,
-    MUL,
-    DIV,
-    TO_DOUBLE,
-    CALL_IMPORT,
-    LOAD_IMPORT_GLOBAL,
-    PUSH_IMPORT_FUNCTION
-};
+#include "../bytecode.h"
 
 enum class NativeType : uint8_t {
     INT = 1,
     DOUBLE = 2,
     STRING = 3
-};
-
-enum class RuntimeType : uint8_t {
-    INT = 1,
-    DOUBLE = 2,
-    STRING = 3,
-    INT_ARRAY = 4,
-    DOUBLE_ARRAY = 5,
-    STRING_ARRAY = 6,
-    FUNCTION = 7
 };
 
 enum class BindingKind : uint8_t {
@@ -70,8 +30,8 @@ struct Instruction {
 
 struct Function {
     std::string name;
-    RuntimeType returnType = RuntimeType::INT;
-    std::vector<RuntimeType> parameterTypes;
+    ValueType returnType = ValueType::INT;
+    std::vector<ValueType> parameterTypes;
     uint32_t localCount = 0;
     std::vector<Instruction> instructions;
 };
@@ -86,7 +46,7 @@ struct NativeFunction {
 
 struct Global {
     std::string name;
-    RuntimeType type = RuntimeType::INT;
+    ValueType type = ValueType::INT;
 };
 
 struct ImportEntry {
@@ -106,6 +66,7 @@ struct Module {
     std::string id;
     uint32_t initFunction = 0;
     int32_t mainFunction = -1;
+    std::vector<ClassLayout> classes;
     std::vector<Global> globals;
     std::vector<ImportEntry> imports;
     std::vector<ExportEntry> exports;
@@ -118,40 +79,6 @@ struct Program {
     std::vector<Module> modules;
 };
 
-static OpCode parseOpcode(const std::string& name)
-{
-    if (name == "PUSH") return OpCode::PUSH;
-    if (name == "PUSH_STRING") return OpCode::PUSH_STRING;
-    if (name == "LOAD") return OpCode::LOAD;
-    if (name == "STORE") return OpCode::STORE;
-    if (name == "ADD") return OpCode::ADD;
-    if (name == "SUB") return OpCode::SUB;
-    if (name == "GT") return OpCode::GT;
-    if (name == "JMP") return OpCode::JMP;
-    if (name == "JMP_IF_FALSE") return OpCode::JMP_IF_FALSE;
-    if (name == "CALL") return OpCode::CALL;
-    if (name == "RETURN") return OpCode::RETURN;
-    if (name == "PRINT") return OpCode::PRINT;
-    if (name == "HALT") return OpCode::HALT;
-    if (name == "NEW_ARRAY") return OpCode::NEW_ARRAY;
-    if (name == "GET_INDEX") return OpCode::GET_INDEX;
-    if (name == "SET_INDEX") return OpCode::SET_INDEX;
-    if (name == "PUSH_FUNCTION") return OpCode::PUSH_FUNCTION;
-    if (name == "CALL_NATIVE") return OpCode::CALL_NATIVE;
-    if (name == "SET_TIMEOUT") return OpCode::SET_TIMEOUT;
-    if (name == "POP") return OpCode::POP;
-    if (name == "LOAD_GLOBAL") return OpCode::LOAD_GLOBAL;
-    if (name == "STORE_GLOBAL") return OpCode::STORE_GLOBAL;
-    if (name == "PUSH_DOUBLE") return OpCode::PUSH_DOUBLE;
-    if (name == "MUL") return OpCode::MUL;
-    if (name == "DIV") return OpCode::DIV;
-    if (name == "TO_DOUBLE") return OpCode::TO_DOUBLE;
-    if (name == "CALL_IMPORT") return OpCode::CALL_IMPORT;
-    if (name == "LOAD_IMPORT_GLOBAL") return OpCode::LOAD_IMPORT_GLOBAL;
-    if (name == "PUSH_IMPORT_FUNCTION") return OpCode::PUSH_IMPORT_FUNCTION;
-    throw std::runtime_error("unknown opcode: " + name);
-}
-
 static bool hasIntOperand(OpCode opcode)
 {
     switch (opcode) {
@@ -161,6 +88,10 @@ static bool hasIntOperand(OpCode opcode)
     case OpCode::JMP:
     case OpCode::JMP_IF_FALSE:
     case OpCode::CALL:
+    case OpCode::CHECK_RECEIVER:
+    case OpCode::NEW_OBJECT:
+    case OpCode::GET_FIELD:
+    case OpCode::SET_FIELD:
     case OpCode::NEW_ARRAY:
     case OpCode::PUSH_FUNCTION:
     case OpCode::CALL_NATIVE:
@@ -175,15 +106,16 @@ static bool hasIntOperand(OpCode opcode)
     }
 }
 
-static RuntimeType parseRuntimeType(const std::string& text, int line)
+static ValueType parseValueType(const std::string& text, int line)
 {
-    if (text == "I") return RuntimeType::INT;
-    if (text == "D") return RuntimeType::DOUBLE;
-    if (text == "S") return RuntimeType::STRING;
-    if (text == "IA") return RuntimeType::INT_ARRAY;
-    if (text == "DA") return RuntimeType::DOUBLE_ARRAY;
-    if (text == "SA") return RuntimeType::STRING_ARRAY;
-    if (text == "F") return RuntimeType::FUNCTION;
+    if (text == "I") return ValueType::INT;
+    if (text == "D") return ValueType::DOUBLE;
+    if (text == "S") return ValueType::STRING;
+    if (text == "IA") return ValueType::INT_ARRAY;
+    if (text == "DA") return ValueType::DOUBLE_ARRAY;
+    if (text == "SA") return ValueType::STRING_ARRAY;
+    if (text == "F") return ValueType::FUNCTION;
+    if (text.size() > 2 && text.compare(0, 2, "C:") == 0) return ValueType(text.substr(2));
     throw std::runtime_error("line " + std::to_string(line) + ": invalid runtime type: " + text);
 }
 
@@ -269,6 +201,23 @@ static Program parseProgram(const std::string& filename)
             throw std::runtime_error("line " + std::to_string(lineNumber) + ": declaration outside module: " + word);
         }
 
+        if (word == "class") {
+            ClassLayout layout;
+            uint32_t count;
+            if (currentFunction || !(stream >> std::quoted(layout.name) >> count)) {
+                throw std::runtime_error("line " + std::to_string(lineNumber) + ": invalid class declaration");
+            }
+            for (uint32_t i = 0; i < count; ++i) {
+                std::string name, type;
+                if (!(stream >> std::quoted(name) >> type)) {
+                    throw std::runtime_error("line " + std::to_string(lineNumber) + ": missing class field");
+                }
+                layout.fields.push_back({parseValueType(type, lineNumber), name, lineNumber});
+            }
+            currentModule->classes.push_back(std::move(layout));
+            continue;
+        }
+
         if (word == "global") {
             if (currentFunction) throw std::runtime_error("line " + std::to_string(lineNumber) + ": global inside function");
             Global global;
@@ -278,7 +227,7 @@ static Program parseProgram(const std::string& filename)
                 throw std::runtime_error("line " + std::to_string(lineNumber) + ": invalid global declaration");
             }
 
-            global.type = parseRuntimeType(type, lineNumber);
+            global.type = parseValueType(type, lineNumber);
             currentModule->globals.push_back(std::move(global));
             continue;
         }
@@ -349,7 +298,7 @@ static Program parseProgram(const std::string& filename)
                 throw std::runtime_error("line " + std::to_string(lineNumber) + ": invalid function declaration");
             }
 
-            function.returnType = parseRuntimeType(returnType, lineNumber);
+            function.returnType = parseValueType(returnType, lineNumber);
 
             for (uint32_t i = 0; i < parameterCount; ++i) {
                 std::string type;
@@ -358,7 +307,7 @@ static Program parseProgram(const std::string& filename)
                     throw std::runtime_error("line " + std::to_string(lineNumber) + ": missing function parameter type");
                 }
 
-                function.parameterTypes.push_back(parseRuntimeType(type, lineNumber));
+                function.parameterTypes.push_back(parseValueType(type, lineNumber));
             }
 
             currentModule->functions.push_back(std::move(function));
@@ -436,6 +385,12 @@ static void writeString(std::ofstream& out, const std::string& value)
     }
 }
 
+static void writeType(std::ofstream& out, const ValueType& type)
+{
+    writeValue(out, type.kind);
+    if (type.kind == ValueType::INSTANCE) writeString(out, type.className);
+}
+
 static void writeProgram(const Program& program, const std::string& filename)
 {
     std::ofstream out(filename, std::ios::binary);
@@ -444,7 +399,11 @@ static void writeProgram(const Program& program, const std::string& filename)
         throw std::runtime_error("cannot create binary file: " + filename);
     }
 
-    out.write("SVM6", 4);
+    bool hasClasses = false;
+    for (const Module& module : program.modules) {
+        if (!module.classes.empty()) hasClasses = true;
+    }
+    out.write(hasClasses ? "SVM7" : "SVM6", 4);
     uint32_t moduleCount = static_cast<uint32_t>(program.modules.size());
     writeValue(out, moduleCount);
     writeValue(out, program.entryModule);
@@ -454,12 +413,24 @@ static void writeProgram(const Program& program, const std::string& filename)
         writeValue(out, module.initFunction);
         writeValue(out, module.mainFunction);
 
+        if (hasClasses) {
+            writeValue(out, static_cast<uint32_t>(module.classes.size()));
+            for (const ClassLayout& layout : module.classes) {
+                writeString(out, layout.name);
+                writeValue(out, static_cast<uint32_t>(layout.fields.size()));
+                for (const FieldInfo& field : layout.fields) {
+                    writeString(out, field.name);
+                    writeType(out, field.type);
+                }
+            }
+        }
+
         uint32_t globalCount = static_cast<uint32_t>(module.globals.size());
         writeValue(out, globalCount);
 
         for (const Global& global : module.globals) {
             writeString(out, global.name);
-            writeValue(out, global.type);
+            writeType(out, global.type);
         }
 
         uint32_t importCount = static_cast<uint32_t>(module.imports.size());
@@ -502,12 +473,12 @@ static void writeProgram(const Program& program, const std::string& filename)
 
         for (const Function& function : module.functions) {
             writeString(out, function.name);
-            writeValue(out, function.returnType);
+            writeType(out, function.returnType);
             uint32_t parameterCount = static_cast<uint32_t>(function.parameterTypes.size());
             writeValue(out, parameterCount);
 
-            for (RuntimeType type : function.parameterTypes) {
-                writeValue(out, type);
+            for (const ValueType& type : function.parameterTypes) {
+                writeType(out, type);
             }
 
             writeValue(out, function.localCount);

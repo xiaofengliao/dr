@@ -1,0 +1,23 @@
+class Person {
+    string name;
+    int age;
+}
+
+Person makePerson(string name, int age) {
+    Person p = new Person();
+    p.name = name;
+    p.age = age;
+    return p;
+}
+
+int main() {
+    Person alice = makePerson("Alice", 18);
+    Person bob = makePerson("Bob", 25);
+    Person alias = alice;
+    alias.age = alias.age + 1;
+    print(alice.name);
+    print(alice.age);
+    print(bob.name);
+    print(bob.age);
+    return 0;
+}

@@ -1,0 +1,208 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1360 1160" width="1360" height="1160" role="img" aria-labelledby="title desc">
+<title id="title">SimpleVM · 运行时核心类图</title>
+<desc id="desc">VM 持有模块、调用帧、JIT 引擎和堆。模块保存函数，调用帧引用函数，并通过 FrameData 向机器码提供局部变量与操作数栈。</desc>
+<defs>
+  <marker id="diamond" orient="auto" refX="0" refY="6" markerWidth="18" markerHeight="12" markerUnits="userSpaceOnUse"><path fill="#374c66" d="M0 6L9 0L18 6L9 12Z"/></marker>
+  <marker id="arrow" orient="auto" refX="10" refY="6" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse"><path fill="none" stroke="#374c66" stroke-width="2" d="M1 1L10 6L1 11"/></marker>
+  <marker id="base" orient="auto" refX="16" refY="8" markerWidth="18" markerHeight="16" markerUnits="userSpaceOnUse"><path fill="white" stroke="#374c66" stroke-width="1.8" d="M1 1L16 8L1 15Z"/></marker>
+  <style>
+    text {font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#19334c;font-size:17px}
+    .title {font-size:32px;font-weight:700}
+    .name {font-family:Consolas,"DejaVu Sans Mono",monospace;font-size:23px;font-weight:bold;fill:white}
+    .line {font-size:15px;fill:white}
+    .field {font-family:Consolas,"DejaVu Sans Mono",monospace;font-size:15px}
+    .note {font-size:16px;fill:#475d72}
+    .edge {stroke:#374c66;stroke-width:2;fill:none;stroke-linejoin:round}
+  </style>
+</defs>
+<rect width="1360" height="1160" fill="#f4f7fa"/>
+<text x="52" y="57" class="title">SimpleVM   /   运行时核心类图</text>
+<text x="52" y="90" class="note">src/vm/vm.cpp     ·     SVM6 + SVM7     /     L 表示定义所在行</text>
+<path class="edge" d="M648 63h49" marker-start="url(#diamond)"/>
+<text x="706" y="69" class="note">组合持有</text>
+<path class="edge" d="M820 63h49" marker-end="url(#arrow)"/>
+<text x="878" y="69" class="note">指针引用</text>
+<path class="edge" d="M992 63h49" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+<text x="1050" y="69" class="note">使用或创建</text>
+<path class="edge" d="M1164 63h49" marker-end="url(#base)"/>
+<text x="1222" y="69" class="note">继承父类</text>
+<g id="VM">
+<rect x="52" y="121" width="1256" height="140" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#19334c" d="M52 169v-38q0 -10 10 -10h1236q10 0 10 10v38Z"/>
+<text x="68" y="153" class="name">VM</text>
+<text x="1292" y="152" class="line" text-anchor="end">L635</text>
+<text x="68" y="204" class="field">+ load()      + run()      + startRemoteConsole()</text>
+<text x="68" y="236" class="field">− linkModules()   − executeFrames()   − invokeFunction()   − runEventLoop()</text>
+<text x="1289" y="204" class="" text-anchor="end">运行时入口与调度中心</text>
+<text x="1289" y="236" class="note" text-anchor="end">加载模块、执行指令、处理回调</text>
+</g>
+<g id="Module">
+<rect x="52" y="332" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#1b6189" d="M52 380v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="68" y="364" class="name">Module</text>
+<text x="320" y="363" class="line" text-anchor="end">L359</text>
+<text x="67" y="411" class="">一个源模块的运行时状态</text>
+<path stroke="#d7e1e8" d="M67 426h254"/>
+<text x="67" y="452" class="field">id, state, classes</text>
+<text x="67" y="478" class="field">imports, exports, natives</text>
+<text x="67" y="504" class="field">initFunction, mainFunction</text>
+</g>
+<g id="Frame">
+<rect x="376" y="332" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#08776f" d="M376 380v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="392" y="364" class="name">Frame</text>
+<text x="644" y="363" class="line" text-anchor="end">L372</text>
+<text x="391" y="411" class="">一次调用的执行现场</text>
+<path stroke="#d7e1e8" d="M391 426h254"/>
+<text x="391" y="452" class="field">Function* function</text>
+<text x="391" y="478" class="field">moduleIndex, pc</text>
+<text x="391" y="504" class="field">localStorage, stackStorage</text>
+</g>
+<g id="JitEngine">
+<rect x="700" y="332" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#7456a1" d="M700 380v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="716" y="364" class="name">JitEngine</text>
+<text x="968" y="363" class="line" text-anchor="end">L464</text>
+<text x="715" y="411" class="">为符合条件的函数生成机器码</text>
+<path stroke="#d7e1e8" d="M715 426h254"/>
+<text x="715" y="452" class="field">runtime_  (JitRuntime)</text>
+<text x="715" y="478" class="field">compile(const Function&amp;)</text>
+<text x="715" y="504" class="field">  → JitCode</text>
+</g>
+<g id="VMHeap">
+<rect x="1024" y="332" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#965124" d="M1024 380v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="1040" y="364" class="name">VMHeap</text>
+<text x="1292" y="363" class="line" text-anchor="end">L139</text>
+<text x="1039" y="411" class="">按块分配内存，统一释放</text>
+<path stroke="#d7e1e8" d="M1039 426h254"/>
+<text x="1039" y="452" class="field">blocks_</text>
+<text x="1039" y="478" class="field">makeString(), makeArray()</text>
+<text x="1039" y="504" class="field">makeInstance(), reset()</text>
+</g>
+<g id="Function">
+<rect x="52" y="606" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#1b6189" d="M52 654v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="68" y="638" class="name">Function</text>
+<text x="320" y="637" class="line" text-anchor="end">L309</text>
+<text x="67" y="685" class="">可被多次调用的函数定义</text>
+<path stroke="#d7e1e8" d="M67 700h254"/>
+<text x="67" y="726" class="field">localCount, maxStack</text>
+<text x="67" y="752" class="field">callCount, jitEligible</text>
+<text x="67" y="778" class="field">JitCode jitCode</text>
+</g>
+<g id="FrameData">
+<rect x="376" y="606" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#08776f" d="M376 654v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="392" y="638" class="name">FrameData</text>
+<text x="644" y="637" class="line" text-anchor="end">L298</text>
+<text x="391" y="685" class="">解释器和机器码共享的数据布局</text>
+<path stroke="#d7e1e8" d="M391 700h254"/>
+<text x="391" y="726" class="field">Value* locals</text>
+<text x="391" y="752" class="field">Value* stack</text>
+<text x="391" y="778" class="field">uint32_t sp</text>
+</g>
+<g id="Value">
+<rect x="700" y="606" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#08776f" d="M700 654v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="716" y="638" class="name">Value</text>
+<text x="968" y="637" class="line" text-anchor="end">L73</text>
+<text x="715" y="685" class="">带标签的联合体，四选一</text>
+<path stroke="#d7e1e8" d="M715 700h254"/>
+<text x="715" y="726" class="field">ValueTag tag</text>
+<text x="715" y="752" class="field">int32_t | double | Obj*</text>
+<text x="715" y="778" class="field">  | FunctionAddress</text>
+</g>
+<g id="Obj">
+<rect x="1024" y="606" width="284" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#965124" d="M1024 654v-38q0 -10 10 -10h264q10 0 10 10v38Z"/>
+<text x="1040" y="638" class="name">Obj</text>
+<text x="1292" y="637" class="line" text-anchor="end">L118</text>
+<text x="1039" y="685" class="">堆对象的公共头部</text>
+<path stroke="#d7e1e8" d="M1039 700h254"/>
+<text x="1039" y="726" class="field">ObjType type</text>
+<text x="1039" y="752" class="field">  STRING | ARRAY | INSTANCE</text>
+</g>
+<g id="GlobalSlot">
+<rect x="52" y="880" width="232" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#1b6189" d="M52 928v-38q0 -10 10 -10h212q10 0 10 10v38Z"/>
+<text x="68" y="912" class="name">GlobalSlot</text>
+<text x="268" y="911" class="line" text-anchor="end">L336</text>
+<text x="67" y="959" class="">保存模块级变量的当前值</text>
+<path stroke="#d7e1e8" d="M67 974h202"/>
+<text x="67" y="1000" class="field">name, type</text>
+<text x="67" y="1026" class="field">Value value</text>
+<text x="67" y="1052" class="field">bool initialized</text>
+</g>
+<g id="Instruction">
+<rect x="308" y="880" width="232" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#1b6189" d="M308 928v-38q0 -10 10 -10h212q10 0 10 10v38Z"/>
+<text x="324" y="912" class="name">Instruction</text>
+<text x="524" y="911" class="line" text-anchor="end">L291</text>
+<text x="323" y="959" class="">一条字节码指令</text>
+<path stroke="#d7e1e8" d="M323 974h202"/>
+<text x="323" y="1000" class="field">opcode, intOperand</text>
+<text x="323" y="1026" class="field">doubleOperand</text>
+<text x="323" y="1052" class="field">stringOperand</text>
+</g>
+<g id="ObjArray">
+<rect x="564" y="880" width="232" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#965124" d="M564 928v-38q0 -10 10 -10h212q10 0 10 10v38Z"/>
+<text x="580" y="912" class="name">ObjArray</text>
+<text x="780" y="911" class="line" text-anchor="end">L127</text>
+<text x="579" y="959" class="">元素连续存放在堆中</text>
+<path stroke="#d7e1e8" d="M579 974h202"/>
+<text x="579" y="1000" class="field">uint32_t length</text>
+<text x="579" y="1026" class="field">Value* elements</text>
+</g>
+<g id="ObjInstance">
+<rect x="820" y="880" width="232" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#965124" d="M820 928v-38q0 -10 10 -10h212q10 0 10 10v38Z"/>
+<text x="836" y="912" class="name">ObjInstance</text>
+<text x="1036" y="911" class="line" text-anchor="end">L132</text>
+<text x="835" y="959" class="">每个实例拥有独立的字段</text>
+<path stroke="#d7e1e8" d="M835 974h202"/>
+<text x="835" y="1000" class="field">moduleIndex, classIndex</text>
+<text x="835" y="1026" class="field">Value* fields</text>
+</g>
+<g id="ObjString">
+<rect x="1076" y="880" width="232" height="190" rx="10" fill="#fff" stroke="#becdd9" stroke-width="1.5"/>
+<path fill="#965124" d="M1076 928v-38q0 -10 10 -10h212q10 0 10 10v38Z"/>
+<text x="1092" y="912" class="name">ObjString</text>
+<text x="1292" y="911" class="line" text-anchor="end">L122</text>
+<text x="1091" y="959" class="">字符串的长度与字符指针</text>
+<path stroke="#d7e1e8" d="M1091 974h202"/>
+<text x="1091" y="1000" class="field">uint32_t length</text>
+<text x="1091" y="1026" class="field">char* chars</text>
+</g>
+<path class="edge" d="M194 261V332" marker-start="url(#diamond)"/>
+<text x="205" y="305" class="field">modules_  [0..*]</text>
+<path class="edge" d="M518 261V332" marker-start="url(#diamond)"/>
+<text x="529" y="305" class="field">frames_  [0..*]</text>
+<path class="edge" d="M842 261V332" marker-start="url(#diamond)"/>
+<text x="853" y="305" class="field">jit_  [1]</text>
+<path class="edge" d="M1166 261V332" marker-start="url(#diamond)"/>
+<text x="1177" y="305" class="field">heap_  [1]</text>
+<path class="edge" d="M102 522V606" marker-start="url(#diamond)"/>
+<text x="113" y="573" class="field">functions [0..*]</text>
+<path class="edge" d="M518 522V606" marker-start="url(#diamond)"/>
+<text x="529" y="573" class="field">data [1]</text>
+<path class="edge" d="M434 522V545H315V605" marker-end="url(#arrow)"/>
+<text x="349" y="572" class="field">function</text>
+<path class="edge" d="M52 428H25V975H52" marker-start="url(#diamond)"/>
+<text x="42" y="847" class="field">globals [0..*]</text>
+<path class="edge" d="M251 796V840H424V880" marker-start="url(#diamond)"/>
+<text x="286" y="829" class="field">instructions [0..*]</text>
+<path class="edge" d="M736 522V546H628V605" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+<text x="648" y="593" class="note">JitCode 访问</text>
+<path class="edge" d="M1166 522V605" stroke-dasharray="6 4" marker-end="url(#arrow)"/>
+<text x="1178" y="573" class="note">分配派生对象</text>
+<path class="edge" d="M660 701H699" marker-end="url(#arrow)"/>
+<path class="edge" d="M984 701H1023" marker-end="url(#arrow)"/>
+<path class="edge" d="M730 880V797" marker-end="url(#arrow)"/>
+<path class="edge" d="M781 880V845H1092V797" marker-end="url(#base)"/>
+<path class="edge" d="M1004 880V845"/>
+<path class="edge" d="M1217 880V797" marker-end="url(#base)"/>
+<text x="52" y="1125" class="">读图提示    /    Frame 拥有两块 Value 存储。FrameData 只保存指向它们的指针和栈顶位置 sp。</text>
+<text x="1308" y="1125" class="note" text-anchor="end">仅列关键成员与关系</text>
+</svg>

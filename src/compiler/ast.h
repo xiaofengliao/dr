@@ -6,15 +6,7 @@
 #include <utility>
 #include <vector>
 
-enum class ValueType {
-    INT,
-    DOUBLE,
-    STRING,
-    INT_ARRAY,
-    DOUBLE_ARRAY,
-    STRING_ARRAY,
-    FUNCTION
-};
+#include "../bytecode.h"
 
 enum class BinaryOp {
     ADD,
@@ -49,6 +41,12 @@ struct VariableExpr : Expr {
     std::string name;
 };
 
+struct FieldExpr : Expr {
+    FieldExpr(Expr* object, std::string name) : object(object), name(std::move(name)) {}
+    std::unique_ptr<Expr> object;
+    std::string name;
+};
+
 struct BinaryExpr : Expr {
     BinaryExpr(BinaryOp op, Expr* left, Expr* right) : op(op), left(left), right(right) {}
     BinaryOp op;
@@ -57,7 +55,8 @@ struct BinaryExpr : Expr {
 };
 
 struct CallExpr : Expr {
-    CallExpr(std::string name, std::vector<Expr*>* arguments) : name(std::move(name)) {
+    CallExpr(std::string name, std::vector<Expr*>* arguments, Expr* receiver = nullptr)
+        : name(std::move(name)), receiver(receiver) {
         for (Expr* argument : *arguments) {
             this->arguments.emplace_back(argument);
         }
@@ -65,7 +64,12 @@ struct CallExpr : Expr {
     }
 
     std::string name;
+    std::unique_ptr<Expr> receiver;
     std::vector<std::unique_ptr<Expr>> arguments;
+};
+
+struct NewExpr : CallExpr {
+    NewExpr(std::string name, std::vector<Expr*>* args) : CallExpr(std::move(name), args) {}
 };
 
 struct ArrayLiteralExpr : Expr {
@@ -111,17 +115,8 @@ struct VarDeclStmt : Stmt {
 };
 
 struct AssignStmt : Stmt {
-    AssignStmt(std::string name, Expr* value) : name(std::move(name)), value(value) {}
-    std::string name;
-    std::unique_ptr<Expr> value;
-};
-
-struct IndexAssignStmt : Stmt {
-    IndexAssignStmt(std::string name, Expr* index, Expr* value)
-        : name(std::move(name)), index(index), value(value) {}
-
-    std::string name;
-    std::unique_ptr<Expr> index;
+    AssignStmt(Expr* target, Expr* value) : target(target), value(value) {}
+    std::unique_ptr<Expr> target;
     std::unique_ptr<Expr> value;
 };
 
@@ -196,6 +191,19 @@ struct FunctionDecl : TopLevelDecl {
     std::string name;
     std::vector<Parameter> parameters;
     std::unique_ptr<BlockStmt> body;
+    bool constructor = false;
+};
+
+struct ClassDecl : TopLevelDecl {
+    ClassLayout layout;
+    std::vector<std::unique_ptr<FunctionDecl>> methods;
+
+    // Lower members to module-local functions. The receiver occupies local slot 0.
+    void addMethod(FunctionDecl* method) {
+        methods.emplace_back(method);
+        method->parameters.insert(method->parameters.begin(), {ValueType(layout.name), "this", method->line});
+        method->name = layout.name + "." + (method->constructor ? "<init>" : method->name);
+    }
 };
 
 struct NativeDecl : TopLevelDecl {

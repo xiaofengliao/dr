@@ -1,12 +1,10 @@
-# SimpleVM SVM6
+# The dr programming language
 
-A small C++ bytecode VM built for learning real VM/runtime mechanisms rather than designing a production language.
+The official name of the language is **dr**, written in lowercase. This repository contains the dr compiler, the assembler and **SimpleVM**, a C++ virtual machine for running dr programs.
 
-This version is based on the previous Heap + FFI + libuv Event Loop + Baseline JIT + Remote REPL version and adds:
+The compiler translates dr source files (`.src`) into text bytecode (`.s`). The assembler writes a binary package (`.b`) for SimpleVM. Programs with class declarations use **SVM7**. Other programs keep the **SVM6** format.
 
-1. an **ESM-like static module system**;
-2. multiplication and division;
-3. a real `double` runtime type (including `double[]` and FFI double arguments/results).
+dr supports static modules, [classes and fields](#classes-and-fields), [constructors and methods](#constructors-and-methods), numeric and string operations, arrays, native functions and timers.
 
 ## Project layout
 
@@ -51,7 +49,7 @@ program.src
   -> cycle_a.src <-> cycle_b.src
 ```
 
-The compiler emits one SVM6 module package; modules remain distinct inside the bytecode/binary.
+This example builds a single SVM6 package that preserves the individual modules.
 
 Compare stdout with [tests/expected_output.txt](tests/expected_output.txt).
 
@@ -69,6 +67,87 @@ The sample repeatedly calls imported `math.src::hot_mul`, so after the hot thres
 [jit] compiled .../math.src::hot_mul after 5 calls
 ```
 
+## Classes and fields
+
+Declare a class at module scope. The fields are public and have fixed types.
+
+```text
+class Person {
+    string name;
+    int age;
+}
+
+int main() {
+    Person p = new Person();
+    p.name = "Alice";
+    p.age = 18;
+    Person alias = p;
+    alias.age = alias.age + 1;
+    print(p.age); // 19
+    return 0;
+}
+```
+
+Each `new Person()` allocates a distinct instance. Assignment, arguments and return values copy the reference. Two classes with identical fields still have different types.
+
+| Field type | Initial value |
+| --- | --- |
+| `int`, `double` | Zero |
+| `string` | Empty string |
+| `int[]`, `double[]`, `string[]` | Fresh empty array |
+| Another class or the same class | Null reference |
+
+Class variables declared without an initializer also start as null references. Assign an instance before accessing fields. Dereferencing a null reference raises a VM error. There is no `null` literal yet.
+
+Classes are module-local. They can appear in private globals and function signatures. Exported signatures and native calls cannot expose class types. Inheritance and arrays of instances are not supported.
+
+Run [the example](examples/classes.src) and the class tests from the project root after `make`.
+
+```bash
+./build/compiler examples/classes.src build/classes.s
+./build/assembler build/classes.s build/classes.b
+./build/vm build/classes.b
+make class-tests
+```
+
+## Constructors and methods
+
+```text
+class Person {
+    string name;
+    int age;
+
+    Person(string name, int age) {
+        this.name = name;
+        this.age = age;
+    }
+
+    int grow() {
+        this.age = this.age + 1;
+        return this.age;
+    }
+}
+
+int main() {
+    Person p = new Person("Alice", 18);
+    print(p.grow()); // 19
+    return 0;
+}
+```
+
+- A constructor has the class name and no return type. Fields receive their defaults before the constructor runs. The constructor returns the new instance implicitly. If omitted, the class has a zero-argument default constructor.
+- Each instance method declares a return type and returns a value. Use `this.age` for a field and `this.grow()` for a method on the current instance. You can mutate its fields or return `this` for chaining. Reassigning `this` is an error.
+- Calls resolve statically. Names must be unique within a class, including field and method names. Each class may define one constructor. Overloading and static methods are not supported.
+- Calling a method on a null reference raises a VM error, even if the method does not read any fields.
+
+Run [the complete example](examples/methods.src) after `make`.
+
+```bash
+./build/compiler examples/methods.src build/methods.s
+./build/assembler build/methods.s build/methods.b
+./build/vm build/methods.b
+```
+
 ## Remote REPL
 
 ```bash
@@ -83,7 +162,7 @@ telnet 127.0.0.1 9000
 
 See the [REPL guide](docs/REMOTE_REPL.md) and [demo commands](examples/repl_demo.txt).
 
-## Module syntax
+## Modules in dr
 
 ```text
 // math.src
@@ -108,12 +187,12 @@ src/compiler/compiler.cpp
       -> src/compiler/codegen.cpp
          emit module-local bytecode + imports/exports
       -> src/assembler/assembler.cpp
-         serialize SVM6 ModuleRecords
+         serialize SVM6 or SVM7 ModuleRecords
       -> src/vm/vm.cpp
          load -> linkModules() -> evaluateModule()
 ```
 
-## Numeric rules
+## Numeric rules in dr
 
 ```text
 6 * 7       -> 42        (int)

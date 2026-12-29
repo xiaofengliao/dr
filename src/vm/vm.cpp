@@ -32,52 +32,10 @@
 #error "This teaching baseline JIT currently targets x86-64 only."
 #endif
 
-enum class OpCode : uint8_t {
-    PUSH = 1,
-    PUSH_STRING,
-    LOAD,
-    STORE,
-    ADD,
-    SUB,
-    GT,
-    JMP,
-    JMP_IF_FALSE,
-    CALL,
-    RETURN,
-    PRINT,
-    HALT,
-    NEW_ARRAY,
-    GET_INDEX,
-    SET_INDEX,
-    PUSH_FUNCTION,
-    CALL_NATIVE,
-    SET_TIMEOUT,
-    POP,
-    LOAD_GLOBAL,
-    STORE_GLOBAL,
-    PUSH_DOUBLE,
-    MUL,
-    DIV,
-    TO_DOUBLE,
-    CALL_IMPORT,
-    LOAD_IMPORT_GLOBAL,
-    PUSH_IMPORT_FUNCTION
-};
-
 enum class NativeType : uint8_t {
     INT = 1,
     DOUBLE = 2,
     STRING = 3
-};
-
-enum class RuntimeType : uint8_t {
-    INT = 1,
-    DOUBLE = 2,
-    STRING = 3,
-    INT_ARRAY = 4,
-    DOUBLE_ARRAY = 5,
-    STRING_ARRAY = 6,
-    FUNCTION = 7
 };
 
 enum class ModuleBindingKind : uint8_t {
@@ -101,7 +59,8 @@ enum class ValueTag : uint8_t {
 
 enum class ObjType : uint8_t {
     STRING = 1,
-    ARRAY = 2
+    ARRAY = 2,
+    INSTANCE = 3
 };
 
 struct Obj;
@@ -170,6 +129,13 @@ struct ObjArray : Obj {
     Value* elements = nullptr;
 };
 
+struct ObjInstance : Obj {
+    // Store indices because the REPL can append classes and relocate the layout table.
+    uint32_t moduleIndex;
+    uint32_t classIndex;
+    Value* fields = nullptr;
+};
+
 class VMHeap {
 public:
     explicit VMHeap(size_t blockSize = 1024 * 1024) : blockSize_(blockSize) {}
@@ -179,10 +145,12 @@ public:
         blocks_.clear();
         stringCount_ = 0;
         arrayCount_ = 0;
+        instanceCount_ = 0;
     }
 
     size_t blockCount() const { return blocks_.size(); }
     size_t stringCount() const { return stringCount_; }
+    size_t instanceCount() const { return instanceCount_; }
     size_t arrayCount() const { return arrayCount_; }
 
     size_t bytesUsed() const
@@ -254,6 +222,20 @@ public:
         return string;
     }
 
+    ObjInstance* makeInstance(uint32_t moduleIndex, uint32_t classIndex, size_t fieldCount)
+    {
+        ObjInstance* instance = allocateObject<ObjInstance>();
+        instance->type = ObjType::INSTANCE;
+        instance->moduleIndex = moduleIndex;
+        instance->classIndex = classIndex;
+        if (fieldCount) {
+            instance->fields = static_cast<Value*>(allocateRaw(sizeof(Value) * fieldCount, alignof(Value)));
+            for (size_t i = 0; i < fieldCount; ++i) new (&instance->fields[i]) Value();
+        }
+        ++instanceCount_;
+        return instance;
+    }
+
     ObjArray* makeArray(const std::vector<Value>& values)
     {
         ObjArray* array = allocateObject<ObjArray>();
@@ -303,6 +285,7 @@ private:
     std::vector<Block> blocks_;
     size_t stringCount_ = 0;
     size_t arrayCount_ = 0;
+    size_t instanceCount_ = 0;
 };
 
 struct Instruction {
@@ -325,8 +308,8 @@ using JitCode = void (*)(FrameData* frame);
 
 struct Function {
     std::string name;
-    RuntimeType returnType = RuntimeType::INT;
-    std::vector<RuntimeType> parameterTypes;
+    ValueType returnType = ValueType::INT;
+    std::vector<ValueType> parameterTypes;
     uint32_t parameterCount = 0;
     uint32_t localCount = 0;
     uint32_t maxStack = 0;
@@ -352,7 +335,7 @@ struct NativeFunction {
 
 struct GlobalSlot {
     std::string name;
-    RuntimeType type = RuntimeType::INT;
+    ValueType type = ValueType::INT;
     Value value;
     bool initialized = false;
 };
@@ -377,6 +360,7 @@ struct Module {
     std::string id;
     uint32_t initFunction = 0;
     int32_t mainFunction = -1;
+    std::vector<ClassLayout> classes;
     std::vector<GlobalSlot> globals;
     std::vector<ImportBinding> imports;
     std::vector<ExportBinding> exports;
@@ -421,6 +405,16 @@ static std::string readString(std::ifstream& in)
     }
 
     return value;
+}
+
+static ValueType readType(std::ifstream& in)
+{
+    auto kind = readValue<ValueType::Kind>(in);
+    if (kind == ValueType::INSTANCE) return ValueType(readString(in));
+    if (kind < ValueType::INT || kind > ValueType::FUNCTION) {
+        throw std::runtime_error("invalid bytecode type");
+    }
+    return kind;
 }
 
 template <int N>
@@ -669,8 +663,9 @@ public:
         char magic[4];
         in.read(magic, 4);
 
-        if (!in || std::string(magic, 4) != "SVM6") {
-            throw std::runtime_error("invalid bytecode file; expected SVM6");
+        bool hasClasses = in && std::string(magic, 4) == "SVM7";
+        if (!in || (!hasClasses && std::string(magic, 4) != "SVM6")) {
+            throw std::runtime_error("invalid bytecode file; expected SVM6 or SVM7");
         }
 
         closeNativeFunctions();
@@ -690,13 +685,31 @@ public:
             module.initFunction = readValue<uint32_t>(in);
             module.mainFunction = readValue<int32_t>(in);
 
+            if (hasClasses) {
+                uint32_t classCount = readValue<uint32_t>(in);
+                for (uint32_t i = 0; i < classCount; ++i) {
+                    ClassLayout layout;
+                    layout.name = readString(in);
+                    uint32_t fieldCount = readValue<uint32_t>(in);
+                    for (uint32_t j = 0; j < fieldCount; ++j) {
+                        std::string name = readString(in);
+                        layout.fields.push_back({readType(in), std::move(name)});
+                    }
+                    module.classes.push_back(std::move(layout));
+                }
+            }
+
+            for (const auto& layout : module.classes) {
+                CodeGenerator::validateClass(layout, module.classes);
+            }
+
             uint32_t globalCount = readValue<uint32_t>(in);
             module.globals.reserve(globalCount);
 
             for (uint32_t i = 0; i < globalCount; ++i) {
                 GlobalSlot global;
                 global.name = readString(in);
-                global.type = readValue<RuntimeType>(in);
+                global.type = readType(in);
                 module.globals.push_back(std::move(global));
             }
 
@@ -747,11 +760,11 @@ public:
             for (uint32_t i = 0; i < functionCount; ++i) {
                 Function function;
                 function.name = readString(in);
-                function.returnType = readValue<RuntimeType>(in);
+                function.returnType = readType(in);
                 function.parameterCount = readValue<uint32_t>(in);
 
                 for (uint32_t j = 0; j < function.parameterCount; ++j) {
-                    function.parameterTypes.push_back(readValue<RuntimeType>(in));
+                    function.parameterTypes.push_back(readType(in));
                 }
 
                 function.localCount = readValue<uint32_t>(in);
@@ -898,36 +911,6 @@ private:
         throw std::runtime_error("unsupported FFI type");
     }
 
-    static ValueType toValueType(RuntimeType type)
-    {
-        switch (type) {
-        case RuntimeType::INT: return ValueType::INT;
-        case RuntimeType::DOUBLE: return ValueType::DOUBLE;
-        case RuntimeType::STRING: return ValueType::STRING;
-        case RuntimeType::INT_ARRAY: return ValueType::INT_ARRAY;
-        case RuntimeType::DOUBLE_ARRAY: return ValueType::DOUBLE_ARRAY;
-        case RuntimeType::STRING_ARRAY: return ValueType::STRING_ARRAY;
-        case RuntimeType::FUNCTION: return ValueType::FUNCTION;
-        }
-
-        throw std::runtime_error("invalid runtime type");
-    }
-
-    static RuntimeType toRuntimeType(ValueType type)
-    {
-        switch (type) {
-        case ValueType::INT: return RuntimeType::INT;
-        case ValueType::DOUBLE: return RuntimeType::DOUBLE;
-        case ValueType::STRING: return RuntimeType::STRING;
-        case ValueType::INT_ARRAY: return RuntimeType::INT_ARRAY;
-        case ValueType::DOUBLE_ARRAY: return RuntimeType::DOUBLE_ARRAY;
-        case ValueType::STRING_ARRAY: return RuntimeType::STRING_ARRAY;
-        case ValueType::FUNCTION: return RuntimeType::FUNCTION;
-        }
-
-        throw std::runtime_error("invalid compiler value type");
-    }
-
     static ValueType nativeValueType(NativeType type)
     {
         switch (type) {
@@ -939,16 +922,17 @@ private:
         throw std::runtime_error("invalid native type");
     }
 
-    static const char* runtimeTypeName(RuntimeType type)
+    static std::string runtimeTypeName(const ValueType& type)
     {
-        switch (type) {
-        case RuntimeType::INT: return "int";
-        case RuntimeType::DOUBLE: return "double";
-        case RuntimeType::STRING: return "string";
-        case RuntimeType::INT_ARRAY: return "int[]";
-        case RuntimeType::DOUBLE_ARRAY: return "double[]";
-        case RuntimeType::STRING_ARRAY: return "string[]";
-        case RuntimeType::FUNCTION: return "function";
+        switch (type.kind) {
+        case ValueType::INSTANCE: return type.className;
+        case ValueType::INT: return "int";
+        case ValueType::DOUBLE: return "double";
+        case ValueType::STRING: return "string";
+        case ValueType::INT_ARRAY: return "int[]";
+        case ValueType::DOUBLE_ARRAY: return "double[]";
+        case ValueType::STRING_ARRAY: return "string[]";
+        case ValueType::FUNCTION: return "function";
         }
 
         return "?";
@@ -963,40 +947,6 @@ private:
         }
 
         return "?";
-    }
-
-    static OpCode opcodeFromName(const std::string& name)
-    {
-        if (name == "PUSH") return OpCode::PUSH;
-        if (name == "PUSH_STRING") return OpCode::PUSH_STRING;
-        if (name == "LOAD") return OpCode::LOAD;
-        if (name == "STORE") return OpCode::STORE;
-        if (name == "ADD") return OpCode::ADD;
-        if (name == "SUB") return OpCode::SUB;
-        if (name == "GT") return OpCode::GT;
-        if (name == "JMP") return OpCode::JMP;
-        if (name == "JMP_IF_FALSE") return OpCode::JMP_IF_FALSE;
-        if (name == "CALL") return OpCode::CALL;
-        if (name == "RETURN") return OpCode::RETURN;
-        if (name == "PRINT") return OpCode::PRINT;
-        if (name == "HALT") return OpCode::HALT;
-        if (name == "NEW_ARRAY") return OpCode::NEW_ARRAY;
-        if (name == "GET_INDEX") return OpCode::GET_INDEX;
-        if (name == "SET_INDEX") return OpCode::SET_INDEX;
-        if (name == "PUSH_FUNCTION") return OpCode::PUSH_FUNCTION;
-        if (name == "CALL_NATIVE") return OpCode::CALL_NATIVE;
-        if (name == "SET_TIMEOUT") return OpCode::SET_TIMEOUT;
-        if (name == "POP") return OpCode::POP;
-        if (name == "LOAD_GLOBAL") return OpCode::LOAD_GLOBAL;
-        if (name == "STORE_GLOBAL") return OpCode::STORE_GLOBAL;
-        if (name == "PUSH_DOUBLE") return OpCode::PUSH_DOUBLE;
-        if (name == "MUL") return OpCode::MUL;
-        if (name == "DIV") return OpCode::DIV;
-        if (name == "TO_DOUBLE") return OpCode::TO_DOUBLE;
-        if (name == "CALL_IMPORT") return OpCode::CALL_IMPORT;
-        if (name == "LOAD_IMPORT_GLOBAL") return OpCode::LOAD_IMPORT_GLOBAL;
-        if (name == "PUSH_IMPORT_FUNCTION") return OpCode::PUSH_IMPORT_FUNCTION;
-        throw std::runtime_error("unknown generated opcode: " + name);
     }
 
     void linkModules()
@@ -1150,6 +1100,8 @@ private:
         case OpCode::LOAD_IMPORT_GLOBAL:
         case OpCode::PUSH_FUNCTION:
         case OpCode::PUSH_IMPORT_FUNCTION:
+        case OpCode::NEW_OBJECT:
+        case OpCode::PUSH_NULL:
             return 1;
 
         case OpCode::STORE:
@@ -1168,8 +1120,13 @@ private:
         case OpCode::SET_TIMEOUT:
             return -1;
 
+        case OpCode::CHECK_RECEIVER:
+        case OpCode::GET_FIELD:
         case OpCode::TO_DOUBLE:
             return 0;
+
+        case OpCode::SET_FIELD:
+            return -2;
 
         case OpCode::SET_INDEX:
             return -3;
@@ -1278,6 +1235,18 @@ private:
             }
             break;
 
+        case OpCode::CHECK_RECEIVER:
+        case OpCode::NEW_OBJECT:
+            if (instruction.intOperand < 0 || static_cast<size_t>(instruction.intOperand) >= module.classes.size()) {
+                invalid("class index out of range");
+            }
+            break;
+
+        case OpCode::GET_FIELD:
+        case OpCode::SET_FIELD:
+            if (instruction.intOperand < 0) invalid("negative field index");
+            break;
+
         case OpCode::NEW_ARRAY:
             if (instruction.intOperand < 0) {
                 invalid("negative array element count");
@@ -1336,7 +1305,8 @@ private:
             validateInstructionOperands(moduleIndex, function, pc, instruction);
             int32_t after = before + stackDelta(moduleIndex, instruction);
 
-            if (after < 0) {
+            bool needsReceiver = instruction.opcode == OpCode::GET_FIELD || instruction.opcode == OpCode::CHECK_RECEIVER;
+            if (after < 0 || (needsReceiver && before == 0)) {
                 throw std::runtime_error("operand stack underflow in bytecode function: " + function.name);
             }
 
@@ -1392,12 +1362,12 @@ private:
             return false;
         }
 
-        if (function.returnType != RuntimeType::INT) {
+        if (function.returnType != ValueType::INT) {
             return false;
         }
 
-        for (RuntimeType type : function.parameterTypes) {
-            if (type != RuntimeType::INT) {
+        for (const ValueType& type : function.parameterTypes) {
+            if (type != ValueType::INT) {
                 return false;
             }
         }
@@ -1626,6 +1596,35 @@ private:
             case OpCode::HALT:
                 frames_.pop_back();
                 break;
+            case OpCode::NEW_OBJECT:
+                executeNewObject(instruction.intOperand);
+                break;
+            case OpCode::PUSH_NULL:
+                pushValue(Value::fromObject(nullptr));
+                break;
+            case OpCode::CHECK_RECEIVER: {
+                Value receiver = popValue();
+                if (receiver.tag == ValueTag::OBJECT && !receiver.object) {
+                    throw std::runtime_error("method call on null instance");
+                }
+                Obj* object = asObject(receiver);
+                if (object->type != ObjType::INSTANCE) throw std::runtime_error("expected method receiver");
+                auto* instance = static_cast<ObjInstance*>(object);
+                if (instance->moduleIndex != frame.moduleIndex ||
+                    instance->classIndex != static_cast<uint32_t>(instruction.intOperand)) {
+                    throw std::runtime_error("method receiver class mismatch");
+                }
+                pushValue(receiver);
+                break;
+            }
+            case OpCode::GET_FIELD:
+                pushValue(instanceField(popValue(), instruction.intOperand));
+                break;
+            case OpCode::SET_FIELD: {
+                Value value = popValue();
+                instanceField(popValue(), instruction.intOperand) = value;
+                break;
+            }
             case OpCode::NEW_ARRAY:
                 executeNewArray(instruction.intOperand);
                 break;
@@ -1973,7 +1972,12 @@ private:
             return "<function " + module.id + "::" + function.name + ">";
         }
 
+        if (value.tag == ValueTag::OBJECT && !value.object) return "null";
         Obj* object = asObject(value);
+
+        if (object->type == ObjType::INSTANCE) {
+            return "<" + layoutOf(*static_cast<ObjInstance*>(object)).name + ">";
+        }
 
         if (object->type == ObjType::STRING) {
             ObjString* string = static_cast<ObjString*>(object);
@@ -1990,6 +1994,36 @@ private:
 
         result += ']';
         return result;
+    }
+
+    const ClassLayout& layoutOf(const ObjInstance& instance) const
+    {
+        return modules_.at(instance.moduleIndex).classes.at(instance.classIndex);
+    }
+
+    Value& instanceField(const Value& receiver, int32_t slot)
+    {
+        if (receiver.tag == ValueTag::OBJECT && !receiver.object) {
+            throw std::runtime_error("field access on null instance");
+        }
+        Obj* object = asObject(receiver);
+        if (object->type != ObjType::INSTANCE) throw std::runtime_error("expected class instance");
+        auto* instance = static_cast<ObjInstance*>(object);
+        if (slot < 0 || static_cast<size_t>(slot) >= layoutOf(*instance).fields.size()) {
+            throw std::runtime_error("field index out of range");
+        }
+        return instance->fields[slot];
+    }
+
+    void executeNewObject(uint32_t classIndex)
+    {
+        uint32_t moduleIndex = currentFrame().moduleIndex;
+        const auto& fields = modules_.at(moduleIndex).classes.at(classIndex).fields;
+        ObjInstance* instance = heap_.makeInstance(moduleIndex, classIndex, fields.size());
+        for (size_t i = 0; i < fields.size(); ++i) {
+            instance->fields[i] = defaultValue(fields[i].type);
+        }
+        pushValue(Value::fromObject(instance));
     }
 
     void executeNewArray(int32_t count)
@@ -2263,6 +2297,7 @@ private:
     {
         ReplCompileEnvironment environment;
         const Module& entry = modules_.at(entryModule_);
+        environment.classes = entry.classes;
 
         for (uint32_t i = 0; i < entry.functions.size(); ++i) {
             if (static_cast<int32_t>(i) == entry.mainFunction || i == entry.initFunction) continue;
@@ -2270,9 +2305,9 @@ private:
             ReplFunctionSymbol symbol;
             symbol.name = function.name;
             symbol.index = i;
-            symbol.returnType = toValueType(function.returnType);
+            symbol.returnType = function.returnType;
 
-            for (RuntimeType type : function.parameterTypes) symbol.parameterTypes.push_back(toValueType(type));
+            symbol.parameterTypes = function.parameterTypes;
             environment.functions.push_back(std::move(symbol));
         }
 
@@ -2288,7 +2323,7 @@ private:
         }
 
         for (uint32_t i = 0; i < entry.globals.size(); ++i) {
-            environment.globals.push_back({entry.globals[i].name, i, toValueType(entry.globals[i].type), false});
+            environment.globals.push_back({entry.globals[i].name, i, entry.globals[i].type, false});
         }
 
         for (uint32_t i = 0; i < entry.imports.size(); ++i) {
@@ -2300,9 +2335,9 @@ private:
                 ReplFunctionSymbol symbol;
                 symbol.name = import.localName;
                 symbol.index = i;
-                symbol.returnType = toValueType(function.returnType);
+                symbol.returnType = function.returnType;
                 symbol.imported = true;
-                for (RuntimeType type : function.parameterTypes) symbol.parameterTypes.push_back(toValueType(type));
+                symbol.parameterTypes = function.parameterTypes;
                 environment.functions.push_back(std::move(symbol));
             }
             else if (import.kind == ModuleBindingKind::NATIVE) {
@@ -2317,7 +2352,7 @@ private:
             }
             else {
                 const GlobalSlot& global = target.globals.at(import.targetIndex);
-                environment.globals.push_back({import.localName, i, toValueType(global.type), true});
+                environment.globals.push_back({import.localName, i, global.type, true});
             }
         }
 
@@ -2328,6 +2363,7 @@ private:
     {
         const Module& entry = modules_.at(entryModule_);
 
+        for (const auto& layout : entry.classes) if (layout.name == name) return true;
         for (const Function& function : entry.functions) if (function.name == name) return true;
         for (const auto& native : entry.natives) if (native->name == name) return true;
         for (const GlobalSlot& global : entry.globals) if (global.name == name) return true;
@@ -2406,6 +2442,28 @@ private:
             throw std::runtime_error("REPL accepts one top-level declaration at a time");
         }
 
+        if (const auto* cls = dynamic_cast<const ClassDecl*>(ast->declarations[0].get())) {
+            if (replNameExists(cls->layout.name)) {
+                throw std::runtime_error("duplicate top-level name: " + cls->layout.name);
+            }
+            Module& entry = modules_.at(entryModule_);
+            uint32_t first = static_cast<uint32_t>(entry.functions.size());
+            CodeGenerator generator;
+            auto methods = generator.generateDynamicClass(*cls, buildReplEnvironment(), first);
+            entry.classes.push_back(cls->layout);
+            try {
+                // Install all signatures before analyzing calls between methods.
+                for (const auto& method : methods) entry.functions.push_back(makeRuntimeFunction(method));
+                for (uint32_t i = first; i < entry.functions.size(); ++i) analyzeFunction(entryModule_, i);
+            }
+            catch (...) {
+                entry.functions.resize(first);
+                entry.classes.pop_back();
+                throw;
+            }
+            return true;
+        }
+
         if (const auto* function = dynamic_cast<const FunctionDecl*>(ast->declarations[0].get())) {
             installDynamicFunction(*function);
             return true;
@@ -2457,15 +2515,15 @@ private:
     {
         Function function;
         function.name = source.name;
-        function.returnType = toRuntimeType(source.returnType);
+        function.returnType = source.returnType;
         function.localCount = source.localCount;
 
-        for (ValueType type : source.parameterTypes) function.parameterTypes.push_back(toRuntimeType(type));
+        function.parameterTypes = source.parameterTypes;
         function.parameterCount = static_cast<uint32_t>(function.parameterTypes.size());
 
         for (const BytecodeInstruction& sourceInstruction : source.code) {
             Instruction instruction;
-            instruction.opcode = opcodeFromName(sourceInstruction.op);
+            instruction.opcode = parseOpcode(sourceInstruction.op);
             instruction.intOperand = sourceInstruction.intOperand;
             instruction.doubleOperand = sourceInstruction.doubleOperand;
             instruction.stringOperand = sourceInstruction.stringOperand;
@@ -2475,17 +2533,18 @@ private:
         return function;
     }
 
-    Value defaultGlobalValue(RuntimeType type)
+    Value defaultValue(const ValueType& type)
     {
-        switch (type) {
-        case RuntimeType::INT: return Value::fromInt(0);
-        case RuntimeType::DOUBLE: return Value::fromDouble(0.0);
-        case RuntimeType::STRING: return Value::fromObject(heap_.makeString(""));
-        case RuntimeType::INT_ARRAY:
-        case RuntimeType::DOUBLE_ARRAY:
-        case RuntimeType::STRING_ARRAY:
+        switch (type.kind) {
+        case ValueType::INSTANCE: return Value::fromObject(nullptr);
+        case ValueType::INT: return Value::fromInt(0);
+        case ValueType::DOUBLE: return Value::fromDouble(0.0);
+        case ValueType::STRING: return Value::fromObject(heap_.makeString(""));
+        case ValueType::INT_ARRAY:
+        case ValueType::DOUBLE_ARRAY:
+        case ValueType::STRING_ARRAY:
             return Value::fromObject(heap_.makeArray({}));
-        case RuntimeType::FUNCTION:
+        case ValueType::FUNCTION:
             throw std::runtime_error("persistent function variables are not supported");
         }
 
@@ -2505,8 +2564,7 @@ private:
                 throw std::runtime_error("internal REPL global index mismatch");
             }
 
-            RuntimeType type = toRuntimeType(compiled.type);
-            entry.globals.push_back({compiled.name, type, defaultGlobalValue(type), false});
+            entry.globals.push_back({compiled.name, compiled.type, defaultValue(compiled.type), false});
         }
 
         entry.functions.push_back(makeRuntimeFunction(fragment.function));
@@ -2532,7 +2590,7 @@ private:
         std::ostringstream out;
         out << "heap blocks=" << heap_.blockCount() << " used=" << heap_.bytesUsed()
             << " capacity=" << heap_.bytesCapacity() << " strings=" << heap_.stringCount()
-            << " arrays=" << heap_.arrayCount() << "\r\n";
+            << " arrays=" << heap_.arrayCount() << " instances=" << heap_.instanceCount() << "\r\n";
         return out.str();
     }
 
@@ -2825,7 +2883,7 @@ private:
         vm->consoleClients_.insert(client);
         uv_read_start(reinterpret_cast<uv_stream_t*>(&client->handle), &VM::allocConsoleBuffer, &VM::onConsoleRead);
         vm->sendConsole(client,
-            "SimpleVM SVM6 remote REPL / debug console\r\n"
+            "SimpleVM remote REPL / debug console\r\n"
             "Type :help for commands. REPL executes in the entry module.\r\n"
             "> ");
     }

@@ -5,7 +5,7 @@ VM_LIBS = -lasmjit -lffi -luv -pthread -ldl
 
 COMMON_OBJECTS = build/frontend.o build/codegen.o build/parser.tab.o build/lexer.yy.o
 
-.PHONY: all compiler assembler vm libnative_test.so run repl runtime-tests clean
+.PHONY: class-tests all compiler assembler vm libnative_test.so run repl runtime-tests clean
 all: compiler assembler vm libnative_test.so
 
 compiler: build/compiler
@@ -33,7 +33,7 @@ build/%.o: src/compiler/%.cpp | build
 build/compiler: build/compiler.o $(COMMON_OBJECTS)
 	$(CXX) $(CXXFLAGS) $(LDFLAGS) $^ -o $@
 
-build/assembler: src/assembler/assembler.cpp | build
+build/assembler: src/assembler/assembler.cpp src/bytecode.h | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $< -o $@
 
 build/vm: src/vm/vm.cpp $(COMMON_OBJECTS)
@@ -53,6 +53,9 @@ run: all build/program.b
 
 repl: all build/program.b
 	SVM_JIT_TRACE=1 ./build/vm build/program.b --repl 9000
+
+class-tests: compiler assembler vm
+	sh tests/classes.sh
 
 runtime-tests: assembler vm
 	./build/assembler tests/core_runtime.s build/core_runtime.b

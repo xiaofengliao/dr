@@ -12,6 +12,7 @@ CompiledModule CodeGenerator::generateModule(const Program& program, const std::
     buildModuleSymbolTables(program, environment, entryModule);
 
     CompiledModule result;
+    result.classes = classes_;
     result.id = moduleId;
     result.mainFunction = mainFunction_;
     result.imports = compiledImports_;
@@ -65,6 +66,19 @@ CompiledModule CodeGenerator::generateModule(const Program& program, const std::
     return result;
 }
 
+std::vector<CompiledFunction> CodeGenerator::generateDynamicClass(const ClassDecl& cls,
+    const ReplCompileEnvironment& environment, uint32_t firstIndex)
+{
+    resetState();
+    loadReplEnvironment(environment);
+    validateClass(cls.layout, classes_);
+    classes_.push_back(cls.layout);
+    registerMethods(cls, firstIndex);
+    std::vector<CompiledFunction> result;
+    for (const auto& method : cls.methods) result.push_back(compileFunction(*method));
+    return result;
+}
+
 CompiledFunction CodeGenerator::generateDynamicFunction(const FunctionDecl& function, const ReplCompileEnvironment& environment)
 {
     resetState();
@@ -86,6 +100,7 @@ CompiledReplFragment CodeGenerator::generateReplFragment(const FunctionDecl& fun
 
 void CodeGenerator::resetState()
 {
+    classes_.clear();
     functions_.clear();
     natives_.clear();
     locals_.clear();
@@ -104,9 +119,99 @@ void CodeGenerator::resetState()
     replMode_ = false;
 }
 
+void CodeGenerator::validateClass(const ClassLayout& layout, const std::vector<ClassLayout>& classes)
+{
+    std::unordered_set<std::string> fields;
+    for (const FieldInfo& field : layout.fields) {
+        if (!fields.insert(field.name).second) {
+            throw errorAt(field.line, "duplicate field: " + layout.name + "." + field.name);
+        }
+        const auto& type = field.type;
+        if (type == ValueType::FUNCTION) throw errorAt(field.line, "function fields are not supported");
+        if (type == ValueType::INSTANCE && type.className != layout.name &&
+            std::none_of(classes.begin(), classes.end(), [&](const ClassLayout& c) { return c.name == type.className; })) {
+            throw errorAt(field.line, "unknown class: " + type.className);
+        }
+    }
+}
+
+int32_t CodeGenerator::classIndex(const std::string& name, int line) const
+{
+    for (size_t i = 0; i < classes_.size(); ++i) {
+        if (classes_[i].name == name) return static_cast<int32_t>(i);
+    }
+    throw errorAt(line, "unknown class: " + name);
+}
+
+void CodeGenerator::checkType(const ValueType& type, int line, bool exported) const
+{
+    if (type.kind != ValueType::INSTANCE) return;
+    classIndex(type.className, line);
+    if (exported) throw errorAt(line, "cannot export module-local type: " + type.className);
+}
+
+const FieldInfo& CodeGenerator::compileReceiver(const FieldExpr& field, int32_t& slot)
+{
+    ValueType receiver = compileExpression(*field.object);
+    if (receiver.kind != ValueType::INSTANCE) {
+        throw errorAt(field.line, "field access requires a class instance");
+    }
+    const auto& fields = classes_[classIndex(receiver.className, field.line)].fields;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        if (fields[i].name == field.name) {
+            slot = static_cast<int32_t>(i);
+            return fields[i];
+        }
+    }
+    throw errorAt(field.line, "unknown field: " + receiver.className + "." + field.name);
+}
+
+void CodeGenerator::registerFunction(const FunctionDecl& function, uint32_t index)
+{
+    FunctionSymbol symbol;
+    symbol.index = index;
+    symbol.returnType = function.returnType;
+    for (const Parameter& parameter : function.parameters) {
+        symbol.parameterTypes.push_back(parameter.type);
+    }
+    functions_.emplace(function.name, std::move(symbol));
+    functionOrder_.push_back(&function);
+}
+
+void CodeGenerator::registerMethods(const ClassDecl& cls, uint32_t firstIndex)
+{
+    const std::string& owner = cls.layout.name;
+    std::unordered_set<std::string> names;
+    for (const auto& field : cls.layout.fields) names.insert(owner + "." + field.name);
+    for (const auto& method : cls.methods) {
+        if (method->constructor && method->returnType.className != owner) {
+            throw errorAt(method->line, "constructor name must match class " + owner);
+        }
+        if (method->name == owner + "." + owner) {
+            throw errorAt(method->line, "constructor cannot declare a return type");
+        }
+        if (!names.insert(method->name).second) {
+            throw errorAt(method->line, method->constructor ? "duplicate constructor: " + owner
+                                                           : "duplicate member: " + method->name);
+        }
+        registerFunction(*method, firstIndex++);
+    }
+}
+
 void CodeGenerator::buildModuleSymbolTables(const Program& program, const ModuleCompileEnvironment& environment, bool entryModule)
 {
     std::unordered_set<std::string> names;
+
+    // Collect all names first so fields may refer to later or recursive declarations.
+    for (const auto& declaration : program.declarations) {
+        if (const auto* cls = dynamic_cast<const ClassDecl*>(declaration.get())) {
+            if (!names.insert(cls->layout.name).second) {
+                throw errorAt(cls->line, "duplicate class: " + cls->layout.name);
+            }
+            classes_.push_back(cls->layout);
+        }
+    }
+    for (const ClassLayout& layout : classes_) validateClass(layout, classes_);
 
     for (const ImportedSymbolInfo& source : environment.imports) {
         if (!names.insert(source.localName).second) {
@@ -127,7 +232,9 @@ void CodeGenerator::buildModuleSymbolTables(const Program& program, const Module
     }
 
     for (const auto& declaration : program.declarations) {
-        if (dynamic_cast<const ImportDecl*>(declaration.get())) {
+        if (dynamic_cast<const ImportDecl*>(declaration.get())) continue;
+        if (const auto* cls = dynamic_cast<const ClassDecl*>(declaration.get())) {
+            registerMethods(*cls, static_cast<uint32_t>(functionOrder_.size()));
             continue;
         }
 
@@ -136,16 +243,8 @@ void CodeGenerator::buildModuleSymbolTables(const Program& program, const Module
                 throw errorAt(function->line, "duplicate top-level name: " + function->name);
             }
 
-            FunctionSymbol symbol;
-            symbol.index = static_cast<uint32_t>(functionOrder_.size());
-            symbol.returnType = function->returnType;
-
-            for (const Parameter& parameter : function->parameters) {
-                symbol.parameterTypes.push_back(parameter.type);
-            }
-
-            functions_[function->name] = symbol;
-            functionOrder_.push_back(function);
+            uint32_t index = static_cast<uint32_t>(functionOrder_.size());
+            registerFunction(*function, index);
 
             if (function->name == "main") {
                 if (!entryModule) {
@@ -160,7 +259,7 @@ void CodeGenerator::buildModuleSymbolTables(const Program& program, const Module
                     throw errorAt(function->line, "main function cannot have parameters");
                 }
 
-                mainFunction_ = static_cast<int32_t>(symbol.index);
+                mainFunction_ = static_cast<int32_t>(index);
             }
 
             continue;
@@ -197,6 +296,7 @@ void CodeGenerator::buildModuleSymbolTables(const Program& program, const Module
                 throw errorAt(global->line, "duplicate top-level name: " + global->name);
             }
 
+            checkType(global->type, global->line, global->exported);
             uint32_t index = static_cast<uint32_t>(globalOrder_.size());
             globals_[global->name] = {index, global->type, false};
             globalOrder_.push_back(global);
@@ -214,6 +314,7 @@ void CodeGenerator::buildModuleSymbolTables(const Program& program, const Module
 
 void CodeGenerator::loadReplEnvironment(const ReplCompileEnvironment& environment)
 {
+    classes_ = environment.classes;
     for (const ReplFunctionSymbol& source : environment.functions) {
         functions_[source.name] = {source.index, source.returnType, source.parameterTypes, source.imported};
     }
@@ -233,6 +334,7 @@ void CodeGenerator::loadReplEnvironment(const ReplCompileEnvironment& environmen
 
 CompiledFunction CodeGenerator::compileFunction(const FunctionDecl& function)
 {
+    checkType(function.returnType, function.line, function.exported);
     currentFunction_ = &function;
     locals_.clear();
     code_.clear();
@@ -241,18 +343,33 @@ CompiledFunction CodeGenerator::compileFunction(const FunctionDecl& function)
     std::vector<ValueType> parameterTypes;
 
     for (const Parameter& parameter : function.parameters) {
+        checkType(parameter.type, parameter.line, function.exported);
         declareLocal(parameter.name, parameter.type, parameter.line);
         parameterTypes.push_back(parameter.type);
     }
 
     compileBlock(*function.body);
 
-    if (function.name == "main") {
+    if (function.constructor) {
+        emit("LOAD", 0);
+        emit("RETURN");
+    }
+    else if (function.name == "main") {
         emit("PUSH", 0);
         emit("RETURN");
     }
 
     return {function.name, function.returnType, std::move(parameterTypes), nextLocal_, code_};
+}
+
+void CodeGenerator::compileDefault(const ValueType& type, int line)
+{
+    if (type == ValueType::INT) emit("PUSH", 0);
+    else if (type == ValueType::DOUBLE) emitDouble("PUSH_DOUBLE", 0.0);
+    else if (type == ValueType::STRING) emitString("PUSH_STRING", "");
+    else if (isArrayType(type)) emit("NEW_ARRAY", 0);
+    else if (type.kind == ValueType::INSTANCE) emit("PUSH_NULL");
+    else throw errorAt(line, "unsupported variable type");
 }
 
 CompiledFunction CodeGenerator::compileModuleInit()
@@ -267,20 +384,8 @@ CompiledFunction CodeGenerator::compileModuleInit()
             ValueType actual = compileExpression(*global->initializer);
             coerce(actual, global->type, global->line, "global initializer type mismatch");
         }
-        else if (global->type == ValueType::INT) {
-            emit("PUSH", 0);
-        }
-        else if (global->type == ValueType::DOUBLE) {
-            emitDouble("PUSH_DOUBLE", 0.0);
-        }
-        else if (global->type == ValueType::STRING) {
-            emitString("PUSH_STRING", "");
-        }
-        else if (isArrayType(global->type)) {
-            emit("NEW_ARRAY", 0);
-        }
         else {
-            throw errorAt(global->line, "unsupported global type");
+            compileDefault(global->type, global->line);
         }
 
         emit("STORE_GLOBAL", static_cast<int32_t>(globals_.at(global->name).index));
@@ -305,88 +410,58 @@ void CodeGenerator::compileBlock(const BlockStmt& block)
 void CodeGenerator::compileStatement(const Stmt& statement)
 {
     if (const auto* varDecl = dynamic_cast<const VarDeclStmt*>(&statement)) {
-        bool persistentReplDeclaration = replMode_ && blockDepth_ == 1;
-        uint32_t index = persistentReplDeclaration ? declareReplGlobal(varDecl->name, varDecl->type, varDecl->line)
-                                                   : declareLocal(varDecl->name, varDecl->type, varDecl->line);
-
+        checkType(varDecl->type, varDecl->line);
         if (varDecl->initializer) {
             ValueType initializerType = compileExpression(*varDecl->initializer);
             coerce(initializerType, varDecl->type, varDecl->line, "variable initializer type mismatch");
         }
-        else if (varDecl->type == ValueType::INT) {
-            emit("PUSH", 0);
-        }
-        else if (varDecl->type == ValueType::DOUBLE) {
-            emitDouble("PUSH_DOUBLE", 0.0);
-        }
-        else if (varDecl->type == ValueType::STRING) {
-            emitString("PUSH_STRING", "");
-        }
-        else if (isArrayType(varDecl->type)) {
-            emit("NEW_ARRAY", 0);
-        }
         else {
-            throw errorAt(varDecl->line, "unsupported variable type");
+            compileDefault(varDecl->type, varDecl->line);
         }
 
+        // The new binding is visible only after its initializer has been checked.
+        bool persistentReplDeclaration = replMode_ && blockDepth_ == 1;
+        uint32_t index = persistentReplDeclaration ? declareReplGlobal(varDecl->name, varDecl->type, varDecl->line)
+                                                   : declareLocal(varDecl->name, varDecl->type, varDecl->line);
         emit(persistentReplDeclaration ? "STORE_GLOBAL" : "STORE", static_cast<int32_t>(index));
         return;
     }
 
     if (const auto* assign = dynamic_cast<const AssignStmt*>(&statement)) {
-        auto local = locals_.find(assign->name);
+        if (const auto* field = dynamic_cast<const FieldExpr*>(assign->target.get())) {
+            int32_t slot;
+            const FieldInfo& info = compileReceiver(*field, slot);
+            coerce(compileExpression(*assign->value), info.type, assign->line,
+                "field type mismatch: " + field->name);
+            emit("SET_FIELD", slot);
+            return;
+        }
 
+        if (const auto* index = dynamic_cast<const IndexExpr*>(assign->target.get())) {
+            ValueType array = compileExpression(*index->array);
+            requireType(compileExpression(*index->index), ValueType::INT, index->line, "array index must be int");
+            ValueType element = elementType(array, index->line);
+            coerce(compileExpression(*assign->value), element, assign->line, "array element type mismatch");
+            emit("SET_INDEX");
+            return;
+        }
+
+        const auto* variable = dynamic_cast<const VariableExpr*>(assign->target.get());
+        if (!variable) throw errorAt(assign->line, "invalid assignment target");
+        const auto& name = variable->name;
+        if (name == "this") throw errorAt(assign->line, "cannot assign to this");
+        auto local = locals_.find(name);
         if (local != locals_.end()) {
-            ValueType valueType = compileExpression(*assign->value);
-            coerce(valueType, local->second.type, assign->line, "assignment type mismatch");
+            coerce(compileExpression(*assign->value), local->second.type, assign->line, "assignment type mismatch");
             emit("STORE", static_cast<int32_t>(local->second.index));
             return;
         }
 
-        auto global = globals_.find(assign->name);
-
-        if (global != globals_.end()) {
-            if (global->second.imported) {
-                throw errorAt(assign->line, "cannot assign to imported binding: " + assign->name);
-            }
-
-            ValueType valueType = compileExpression(*assign->value);
-            coerce(valueType, global->second.type, assign->line, "assignment type mismatch");
-            emit("STORE_GLOBAL", static_cast<int32_t>(global->second.index));
-            return;
-        }
-
-        throw errorAt(assign->line, "unknown variable: " + assign->name);
-    }
-
-    if (const auto* indexAssign = dynamic_cast<const IndexAssignStmt*>(&statement)) {
-        ValueType sourceType;
-        auto local = locals_.find(indexAssign->name);
-
-        if (local != locals_.end()) {
-            sourceType = local->second.type;
-            emit("LOAD", static_cast<int32_t>(local->second.index));
-        }
-        else {
-            auto global = globals_.find(indexAssign->name);
-
-            if (global == globals_.end()) {
-                throw errorAt(indexAssign->line, "unknown variable: " + indexAssign->name);
-            }
-
-            sourceType = global->second.type;
-            emit(global->second.imported ? "LOAD_IMPORT_GLOBAL" : "LOAD_GLOBAL", static_cast<int32_t>(global->second.index));
-        }
-
-        if (!isArrayType(sourceType)) {
-            throw errorAt(indexAssign->line, "indexed assignment requires an array variable");
-        }
-
-        ValueType indexType = compileExpression(*indexAssign->index);
-        requireType(indexType, ValueType::INT, indexAssign->index->line, "array index must be int");
-        ValueType valueType = compileExpression(*indexAssign->value);
-        coerce(valueType, elementType(sourceType, indexAssign->line), indexAssign->value->line, "array element type mismatch");
-        emit("SET_INDEX");
+        auto global = globals_.find(name);
+        if (global == globals_.end()) throw errorAt(assign->line, "unknown variable: " + name);
+        if (global->second.imported) throw errorAt(assign->line, "cannot assign to imported binding: " + name);
+        coerce(compileExpression(*assign->value), global->second.type, assign->line, "assignment type mismatch");
+        emit("STORE_GLOBAL", static_cast<int32_t>(global->second.index));
         return;
     }
 
@@ -425,6 +500,9 @@ void CodeGenerator::compileStatement(const Stmt& statement)
             throw errorAt(returnStmt->line, "return outside function");
         }
 
+        if (currentFunction_->constructor) {
+            throw errorAt(returnStmt->line, "constructor cannot return a value");
+        }
         ValueType returnType = compileExpression(*returnStmt->value);
         coerce(returnType, currentFunction_->returnType, returnStmt->line, "return type mismatch");
         emit("RETURN");
@@ -446,8 +524,43 @@ void CodeGenerator::compileStatement(const Stmt& statement)
     throw errorAt(statement.line, "unsupported statement type");
 }
 
+ValueType CodeGenerator::compileFunctionCall(const CallExpr& call, const std::string& name,
+    const FunctionSymbol& function, bool hasReceiver)
+{
+    // For a method or constructor, the receiver is already on the operand stack.
+    const size_t offset = hasReceiver ? 1 : 0;
+    if (call.arguments.size() + offset != function.parameterTypes.size()) {
+        throw errorAt(call.line, "wrong argument count for function: " + name);
+    }
+    for (size_t i = 0; i < call.arguments.size(); ++i) {
+        const Expr& argument = *call.arguments[i];
+        coerce(compileExpression(argument), function.parameterTypes[i + offset], argument.line,
+            "argument type mismatch for function: " + name);
+    }
+    emit(function.imported ? "CALL_IMPORT" : "CALL", static_cast<int32_t>(function.index));
+    return function.returnType;
+}
+
 ValueType CodeGenerator::compileExpression(const Expr& expression)
 {
+    if (const auto* instance = dynamic_cast<const NewExpr*>(&expression)) {
+        emit("NEW_OBJECT", classIndex(instance->name, instance->line));
+        std::string name = instance->name + ".<init>";
+        auto ctor = functions_.find(name);
+        if (ctor != functions_.end()) return compileFunctionCall(*instance, name, ctor->second, true);
+        if (!instance->arguments.empty()) {
+            throw errorAt(instance->line, "default constructor takes no arguments: " + instance->name);
+        }
+        return ValueType(instance->name);
+    }
+
+    if (const auto* field = dynamic_cast<const FieldExpr*>(&expression)) {
+        int32_t slot;
+        const FieldInfo& info = compileReceiver(*field, slot);
+        emit("GET_FIELD", slot);
+        return info.type;
+    }
+
     if (const auto* number = dynamic_cast<const NumberExpr*>(&expression)) {
         emit("PUSH", number->value);
         return ValueType::INT;
@@ -471,6 +584,9 @@ ValueType CodeGenerator::compileExpression(const Expr& expression)
             return local->second.type;
         }
 
+        if (variable->name == "this") {
+            throw errorAt(variable->line, "this is only available in a constructor or instance method");
+        }
         auto global = globals_.find(variable->name);
 
         if (global != globals_.end()) {
@@ -515,6 +631,17 @@ ValueType CodeGenerator::compileExpression(const Expr& expression)
     }
 
     if (const auto* call = dynamic_cast<const CallExpr*>(&expression)) {
+        if (call->receiver) {
+            ValueType receiver = compileExpression(*call->receiver);
+            if (receiver != ValueType::INSTANCE) {
+                throw errorAt(call->line, "method call requires a class instance");
+            }
+            std::string name = receiver.className + "." + call->name;
+            auto method = functions_.find(name);
+            if (method == functions_.end()) throw errorAt(call->line, "unknown method: " + name);
+            emit("CHECK_RECEIVER", classIndex(receiver.className, call->line));
+            return compileFunctionCall(*call, name, method->second, true);
+        }
         if (call->name == "setTimeout") {
             return compileSetTimeout(*call);
         }
@@ -522,20 +649,7 @@ ValueType CodeGenerator::compileExpression(const Expr& expression)
         auto functionIt = functions_.find(call->name);
 
         if (functionIt != functions_.end()) {
-            const FunctionSymbol& function = functionIt->second;
-
-            if (call->arguments.size() != function.parameterTypes.size()) {
-                throw errorAt(call->line, "wrong argument count for function: " + call->name);
-            }
-
-            for (size_t i = 0; i < call->arguments.size(); ++i) {
-                ValueType argumentType = compileExpression(*call->arguments[i]);
-                coerce(argumentType, function.parameterTypes[i], call->arguments[i]->line,
-                    "argument type mismatch for function: " + call->name);
-            }
-
-            emit(function.imported ? "CALL_IMPORT" : "CALL", static_cast<int32_t>(function.index));
-            return function.returnType;
+            return compileFunctionCall(*call, call->name, functionIt->second, false);
         }
 
         auto nativeIt = natives_.find(call->name);
@@ -656,6 +770,9 @@ uint32_t CodeGenerator::declareLocal(const std::string& name, ValueType type, in
 
 uint32_t CodeGenerator::declareReplGlobal(const std::string& name, ValueType type, int line)
 {
+    for (const auto& layout : classes_) {
+        if (layout.name == name) throw errorAt(line, "duplicate REPL name: " + name);
+    }
     if (globals_.count(name) || locals_.count(name) || functions_.count(name) || natives_.count(name)) {
         throw errorAt(line, "duplicate REPL name: " + name);
     }
@@ -737,7 +854,7 @@ bool CodeGenerator::isFfiType(ValueType type)
 
 std::string CodeGenerator::typeCode(ValueType type)
 {
-    switch (type) {
+    switch (type.kind) {
     case ValueType::INT: return "I";
     case ValueType::DOUBLE: return "D";
     case ValueType::STRING: return "S";
@@ -745,6 +862,7 @@ std::string CodeGenerator::typeCode(ValueType type)
     case ValueType::DOUBLE_ARRAY: return "DA";
     case ValueType::STRING_ARRAY: return "SA";
     case ValueType::FUNCTION: return "F";
+    case ValueType::INSTANCE: return "C:" + type.className;
     }
 
     throw std::runtime_error("unsupported bytecode type code");
@@ -789,6 +907,14 @@ void CodeGenerator::writeBytecode(const CompiledProgram& program, const std::str
 
     for (const CompiledModule& module : program.modules) {
         out << "module " << std::quoted(module.id) << ' ' << module.initFunction << ' ' << module.mainFunction << "\n\n";
+
+        for (const ClassLayout& layout : module.classes) {
+            out << "class " << std::quoted(layout.name) << ' ' << layout.fields.size();
+            for (const FieldInfo& field : layout.fields) {
+                out << ' ' << std::quoted(field.name) << ' ' << typeCode(field.type);
+            }
+            out << '\n';
+        }
 
         for (const CompiledGlobal& global : module.globals) {
             out << "global " << std::quoted(global.name) << ' ' << typeCode(global.type) << '\n';

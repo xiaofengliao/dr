@@ -64,6 +64,9 @@ static std::string decodeString(const char* text, int length)
 \n                             ;
 "//"[^\n]*                    ;
 
+"class"                        return CLASS;
+"new"                          return NEW;
+"this"                         return THIS;
 "int"                          return INT;
 "double"                       return DOUBLE;
 "string"                       return STRING;
@@ -104,7 +107,7 @@ static std::string decodeString(const char* text, int length)
     return IDENTIFIER;
 }
 
-[(){}\[\];,=+>*/]              return yytext[0];
+[.(){}\[\];,=+>*/]              return yytext[0];
 "-"                            return '-';
 
 .                              throw lexError(std::string("unexpected character: ") + yytext[0]);
