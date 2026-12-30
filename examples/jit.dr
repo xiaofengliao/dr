@@ -1,0 +1,42 @@
+// Two players share the compiled method and keep independent health values.
+double factor = 1.5;
+int hits = 0;
+
+class Player {
+    double hp;
+
+    Player(double initial) {
+        this.hp = initial;
+    }
+
+    double hit(int power, double armor) {
+        double damage = power * factor / armor;
+        hits = hits + 1;
+        if (this.hp > damage) {
+            this.hp = this.hp - damage;
+        } else {
+            this.hp = 0;
+        }
+        return this.hp;
+    }
+}
+
+int main() {
+    Player a = new Player(100);
+    Player b = new Player(50);
+    int i = 0;
+    while (6 > i) {
+        a.hit(4, 2);
+        i = i + 1;
+    }
+    factor = 2;
+    print(b.hit(5, 2));
+    print(a.hp);
+    try {
+        b.hit(5, 0);
+    } catch (Error e) {
+        print(e.message);
+    }
+    print(hits);
+    return 0;
+}

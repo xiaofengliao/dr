@@ -1,4 +1,4 @@
-import { b_value } from "./cycle_b.src";
+import { b_value } from "./cycle_b.dr";
 
 export int a_value = 10;
 

@@ -9,12 +9,12 @@
 struct ParsedType {
     ValueType::Kind kind;
     char* name;
+    ValueType::Kind container;
 
     ValueType take() {
-        if (!name) return kind;
-        ValueType type{std::string(name)};
+        ValueType type = name ? ValueType(std::string(name)) : ValueType(kind);
         std::free(name);
-        return type;
+        return container == ValueType::DYNAMIC ? type : ValueType::container(container, type);
     }
 };
 }
@@ -63,12 +63,13 @@ static std::string takeText(char* text)
 %token <intValue> NUMBER
 %token <doubleValue> DOUBLE_NUMBER
 %token <text> IDENTIFIER STRING_LITERAL
-%token CLASS NEW THIS
+%token TRY CATCH THROW MAP BRACKETS
+%token CLASS NEW THIS MODULE TYPE OBJECT AS
 %token INT DOUBLE STRING WHILE IF ELSE RETURN PRINT NATIVE FROM SYMBOL IMPORT EXPORT
 
-%type <type> type
+%type <type> type scalar
 %type <classDecl> class_body
-%type <expr> expression primary atom
+%type <expr> expression primary atom class_target
 %type <stmt> statement
 %type <block> block
 %type <function> function
@@ -112,9 +113,6 @@ declaration
         $2->exported = true;
         $$ = $2;
     }
-    | class_body '}' {
-        $$ = $1;
-    }
     | import_declaration {
         $$ = $1;
     }
@@ -145,7 +143,10 @@ class_body
     ;
 
 exportable_declaration
-    : function {
+    : class_body '}' {
+        $$ = $1;
+    }
+    | function {
         $$ = $1;
     }
     | native_declaration {
@@ -157,7 +158,13 @@ exportable_declaration
     ;
 
 import_declaration
-    : IMPORT '{' import_name_list '}' FROM STRING_LITERAL ';' {
+    : IMPORT '*' AS IDENTIFIER FROM STRING_LITERAL ';' {
+        auto* ns = new ImportDecl(new std::vector<std::string>{takeText($4)}, takeText($6));
+        ns->namespaceImport = true;
+        $$ = ns;
+        $$->line = @1.first_line;
+    }
+    | IMPORT '{' import_name_list '}' FROM STRING_LITERAL ';' {
         $$ = new ImportDecl($3, takeText($6));
         $$->line = @1.first_line;
     }
@@ -200,27 +207,20 @@ global_declaration
     ;
 
 type
-    : IDENTIFIER {
-        $$ = {ValueType::INSTANCE, $1};
-    }
-    | INT {
-        $$ = {ValueType::INT, nullptr};
-    }
-    | DOUBLE {
-        $$ = {ValueType::DOUBLE, nullptr};
-    }
-    | STRING {
-        $$ = {ValueType::STRING, nullptr};
-    }
-    | INT '[' ']' {
-        $$ = {ValueType::INT_ARRAY, nullptr};
-    }
-    | DOUBLE '[' ']' {
-        $$ = {ValueType::DOUBLE_ARRAY, nullptr};
-    }
-    | STRING '[' ']' {
-        $$ = {ValueType::STRING_ARRAY, nullptr};
-    }
+    : scalar { $$ = $1; }
+    | scalar BRACKETS { $$ = $1; $$.container = ValueType::ARRAY; }
+    | MAP '<' INT ',' scalar '>' { $$ = $5; $$.container = ValueType::INT_MAP; }
+    | MAP '<' STRING ',' scalar '>' { $$ = $5; $$.container = ValueType::STRING_MAP; }
+    ;
+
+scalar
+    : IDENTIFIER { $$ = {ValueType::INSTANCE, $1, ValueType::DYNAMIC}; }
+    | MODULE { $$ = {ValueType::MODULE, nullptr, ValueType::DYNAMIC}; }
+    | TYPE { $$ = {ValueType::CLASS, nullptr, ValueType::DYNAMIC}; }
+    | OBJECT { $$ = {ValueType::OBJECT, nullptr, ValueType::DYNAMIC}; }
+    | INT { $$ = {ValueType::INT, nullptr, ValueType::DYNAMIC}; }
+    | DOUBLE { $$ = {ValueType::DOUBLE, nullptr, ValueType::DYNAMIC}; }
+    | STRING { $$ = {ValueType::STRING, nullptr, ValueType::DYNAMIC}; }
     ;
 
 parameter_list_opt
@@ -285,6 +285,18 @@ statement
         $$ = new IfStmt($3, $5, $7);
         $$->line = @1.first_line;
     }
+    | TRY block CATCH '(' type IDENTIFIER ')' block {
+        ValueType type = $5.take();
+        if (type != ValueType::STRING && type != ValueType("Error")) {
+            throw std::runtime_error("catch requires string or Error");
+        }
+        $$ = new TryStmt($2, takeText($6), type == ValueType::INSTANCE, $8);
+        $$->line = @1.first_line;
+    }
+    | THROW expression ';' {
+        $$ = new ThrowStmt($2);
+        $$->line = @1.first_line;
+    }
     | RETURN expression ';' {
         $$ = new ReturnStmt($2);
         $$->line = @1.first_line;
@@ -343,9 +355,25 @@ primary
     }
     ;
 
+class_target
+    : IDENTIFIER {
+        $$ = new VariableExpr(takeText($1));
+        $$->line = @1.first_line;
+    }
+    | THIS {
+        $$ = new VariableExpr("this");
+        $$->line = @1.first_line;
+    }
+    | class_target '.' IDENTIFIER {
+        $$ = new FieldExpr($1, takeText($3));
+        $$->line = @1.first_line;
+    }
+    | '(' expression ')' { $$ = $2; }
+    ;
+
 atom
-    : NEW IDENTIFIER '(' argument_list_opt ')' {
-        $$ = new NewExpr(takeText($2), $4);
+    : NEW class_target '(' argument_list_opt ')' {
+        $$ = new NewExpr($2, $4);
         $$->line = @1.first_line;
     }
     | THIS {
@@ -370,6 +398,10 @@ atom
     }
     | IDENTIFIER '(' argument_list_opt ')' {
         $$ = new CallExpr(takeText($1), $3);
+        $$->line = @1.first_line;
+    }
+    | BRACKETS {
+        $$ = new ArrayLiteralExpr(new std::vector<Expr*>());
         $$->line = @1.first_line;
     }
     | '[' argument_list ']' {

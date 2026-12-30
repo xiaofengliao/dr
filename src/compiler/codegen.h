@@ -6,13 +6,8 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
-
-enum class BindingKind : uint8_t {
-    FUNCTION = 1,
-    NATIVE = 2,
-    GLOBAL = 3
-};
 
 struct BytecodeInstruction {
     std::string op;
@@ -75,6 +70,16 @@ struct CompiledProgram {
     std::vector<CompiledModule> modules;
 };
 
+struct MethodSignature {
+    ValueType returnType;
+    std::vector<ValueType> parameters;
+};
+
+struct ClassInterface {
+    ClassLayout layout;
+    std::unordered_map<std::string, MethodSignature> methods;
+};
+
 struct ImportedSymbolInfo {
     std::string localName;
     std::string sourceModule;
@@ -83,6 +88,7 @@ struct ImportedSymbolInfo {
     BindingKind kind = BindingKind::FUNCTION;
     ValueType type = ValueType::INT;
     std::vector<ValueType> parameterTypes;
+    std::shared_ptr<ClassInterface> classInfo = nullptr;
 };
 
 struct ModuleCompileEnvironment {
@@ -113,6 +119,8 @@ struct ReplGlobalSymbol {
 };
 
 struct ReplCompileEnvironment {
+    std::unordered_map<std::string, std::string> importSources;
+    std::vector<ImportedSymbolInfo> references;
     std::vector<ClassLayout> classes;
     std::vector<ReplFunctionSymbol> functions;
     std::vector<ReplNativeSymbol> natives;
@@ -138,7 +146,8 @@ public:
         const ReplCompileEnvironment& environment, uint32_t firstIndex);
     CompiledFunction generateDynamicFunction(const FunctionDecl& function, const ReplCompileEnvironment& environment);
     CompiledReplFragment generateReplFragment(const FunctionDecl& function, const ReplCompileEnvironment& environment);
-    static void validateClass(const ClassLayout& layout, const std::vector<ClassLayout>& classes);
+    static void validateClass(const ClassLayout& layout, const std::vector<ClassLayout>& classes,
+        const std::unordered_set<std::string>& importedClasses);
     static void writeBytecode(const CompiledProgram& program, const std::string& filename);
 
 private:
@@ -169,7 +178,12 @@ private:
 
     int32_t classIndex(const std::string& name, int line) const;
     void checkType(const ValueType& type, int line, bool exported = false) const;
-    const FieldInfo& compileReceiver(const FieldExpr& field, int32_t& slot);
+    ValueType importedType(const ValueType& type, const std::string& source) const;
+    void compileArguments(const CallExpr& call, const std::string& name,
+        const std::vector<ValueType>& types, size_t offset, const std::string& source = {});
+    ValueType compileMemberCall(const CallExpr& call, const ValueType& receiver, bool construct);
+    bool dynamicReceiver(const ValueType& type) const;
+    const FieldInfo& resolveField(const FieldExpr& field, const ValueType& receiver, int32_t& slot) const;
     void compileDefault(const ValueType& type, int line);
     void registerFunction(const FunctionDecl& function, uint32_t index);
     void registerMethods(const ClassDecl& cls, uint32_t firstIndex);
@@ -183,7 +197,9 @@ private:
     void compileBlock(const BlockStmt& block);
     void compileStatement(const Stmt& statement);
     ValueType compileExpression(const Expr& expression);
-    ValueType compileSetTimeout(const CallExpr& call);
+    ValueType compileTimer(const CallExpr& call);
+    ValueType compileContainerCall(const CallExpr& call, const ValueType& receiver);
+    void emitNamed(const std::string& op, size_t count, const std::string& name);
     ValueType coerce(ValueType actual, ValueType expected, int line, const std::string& message);
     uint32_t declareLocal(const std::string& name, ValueType type, int line);
     uint32_t declareReplGlobal(const std::string& name, ValueType type, int line);
@@ -192,13 +208,9 @@ private:
     size_t emitDouble(const std::string& op, double operand);
     size_t emitString(const std::string& op, const std::string& operand);
     static bool isNumeric(ValueType type);
-    static bool isArrayType(ValueType type);
-    static ValueType elementType(ValueType arrayType, int line);
-    static ValueType arrayType(ValueType elementType, int line);
     static bool isFfiType(ValueType type);
     static std::string typeCode(ValueType type);
     static char bindingCode(BindingKind kind);
-    static void requireType(ValueType actual, ValueType expected, int line, const std::string& message);
     static std::runtime_error errorAt(int line, const std::string& message);
 
 private:
@@ -207,6 +219,10 @@ private:
     std::unordered_map<std::string, LocalSymbol> locals_;
     std::unordered_map<std::string, GlobalSymbol> globals_;
     std::vector<ClassLayout> classes_;
+    std::unordered_map<std::string, ImportedSymbolInfo> references_;
+    std::unordered_map<std::string, std::string> importSources_;
+    std::unordered_set<std::string> importedClasses_;
+    std::unordered_set<std::string> exportedClasses_;
     std::vector<const FunctionDecl*> functionOrder_;
     std::vector<const NativeDecl*> nativeOrder_;
     std::vector<const GlobalDecl*> globalOrder_;

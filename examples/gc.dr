@@ -1,0 +1,31 @@
+// The registry is the only external owner once join() returns.
+class Player {
+    Room room;
+    int hp;
+}
+
+class Room {
+    Player[] party;
+}
+
+map<int, Player> online;
+
+int join(int id) {
+    Room room = new Room();
+    Player player = new Player();
+    player.hp = 10;
+    player.room = room;
+    room.party.push(player);
+    online[id] = player;
+    return id;
+}
+
+int main() {
+    join(42);
+    print(gc()); // 0, the registry still reaches the whole cycle
+    print(online[42].room.party[0].hp); // 10
+    online.remove(42);
+    print(gc()); // 3, the player, room and party array
+    print(gc()); // 0, nothing left to reclaim
+    return 0;
+}

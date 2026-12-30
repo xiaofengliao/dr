@@ -1,0 +1,21 @@
+// The first four calls use the interpreter in both configurations.
+double simulate(int steps, double speed) {
+    double position = 0;
+    int i = 0;
+    while (steps > i) {
+        position = position + speed / 16;
+        if (position > 1000) { position = position - 1000; }
+        i = i + 1;
+    }
+    return position;
+}
+int main() {
+    int round = 0;
+    double total = 0;
+    while (100 > round) {
+        total = total + simulate(20000, round + 0.5);
+        round = round + 1;
+    }
+    print(total);
+    return 0;
+}

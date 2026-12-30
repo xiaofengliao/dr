@@ -5,7 +5,7 @@ VM_LIBS = -lasmjit -lffi -luv -pthread -ldl
 
 COMMON_OBJECTS = build/frontend.o build/codegen.o build/parser.tab.o build/lexer.yy.o
 
-.PHONY: class-tests all compiler assembler vm libnative_test.so run repl runtime-tests clean
+.PHONY: jit-tests gc-tests game-tests class-tests all compiler assembler vm libnative_test.so run repl runtime-tests clean
 all: compiler assembler vm libnative_test.so
 
 compiler: build/compiler
@@ -36,14 +36,14 @@ build/compiler: build/compiler.o $(COMMON_OBJECTS)
 build/assembler: src/assembler/assembler.cpp src/bytecode.h | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $< -o $@
 
-build/vm: src/vm/vm.cpp $(COMMON_OBJECTS)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $^ -o $@ $(VM_LIBS)
+build/vm: src/vm/vm.cpp $(COMMON_OBJECTS) src/vm/jit.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) $< $(COMMON_OBJECTS) -o $@ $(VM_LIBS)
 
 build/libnative_test.so: examples/native_test.cpp | build
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LDFLAGS) -fPIC -shared $< -o $@
 
-build/program.s: build/compiler $(wildcard examples/*.src)
-	$< examples/program.src $@
+build/program.s: build/compiler $(wildcard examples/*.dr)
+	$< examples/program.dr $@
 
 build/program.b: build/assembler build/program.s
 	$< build/program.s $@
@@ -53,6 +53,15 @@ run: all build/program.b
 
 repl: all build/program.b
 	SVM_JIT_TRACE=1 ./build/vm build/program.b --repl 9000
+
+jit-tests: compiler assembler vm
+	sh tests/jit.sh
+
+gc-tests: compiler assembler vm
+	sh tests/gc.sh
+
+game-tests: compiler assembler vm
+	sh tests/game_runtime.sh
 
 class-tests: compiler assembler vm
 	sh tests/classes.sh

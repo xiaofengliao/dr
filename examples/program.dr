@@ -1,8 +1,8 @@
-import { counter, bump_counter, hot_mul, mul_double } from "./math.src";
-import { read_counter, bump_through_metrics } from "./metrics.src";
-import { native_add, native_strlen, native_greet, native_scale } from "./native_api.src";
-import { on_fast_timer, on_slow_timer } from "./timers.src";
-import { cycle_sum } from "./cycle_a.src";
+import { counter, bump_counter, hot_mul, mul_double } from "./math.dr";
+import { read_counter, bump_through_metrics } from "./metrics.dr";
+import { native_add, native_strlen, native_greet, native_scale } from "./native_api.dr";
+import { on_fast_timer, on_slow_timer } from "./timers.dr";
+import { cycle_sum } from "./cycle_a.dr";
 
 int main()
 {

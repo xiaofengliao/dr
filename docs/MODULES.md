@@ -5,7 +5,7 @@ The **dr** language uses an **ESM-like static module system**. Each source file 
 ## Source syntax
 
 ```text
-// math.src
+// math.dr
 export int counter = 1;
 
 export int add(int a, int b)
@@ -15,8 +15,8 @@ export int add(int a, int b)
 ```
 
 ```text
-// program.src
-import { counter, add } from "./math.src";
+// program.dr
+import { counter, add } from "./math.dr";
 
 int main()
 {
@@ -25,26 +25,54 @@ int main()
 }
 ```
 
-Supported simplifications:
+### Namespaces and public classes
 
-- file-path module specifiers only;
-- named imports only;
-- no import aliases;
-- no `export { ... }` lists or re-exports;
-- no dynamic `import()`;
-- only the entry module may define `main`.
+```dr
+// items.dr
+export class Item {
+    int value;
+    Item(int n) { this.value = n; }
+}
+export Item create(int n) { return new Item(n); }
+```
 
-These simplify syntax/ecosystem rules while preserving the runtime mechanisms worth studying.
+```dr
+// main.dr
+import * as items from "./items.dr";
+import { Item, create } from "./items.dr";
+
+type select(module library) { return library.Item; }
+
+int main() {
+    type ctor = select(items);
+    Item one = new ctor(1);
+    Item two = create(2);
+    object three = new items.Item(3);
+    print(one.value + two.value + three.value);
+    return 0;
+}
+```
+
+A namespace holds the index of the linked module. Access through a namespace reads live exported globals, calls exported functions and native functions, and obtains exported class values. Exported functions can also serve as callbacks, as in `setTimeout(items.done, 0)` when `done` takes no parameters. Assigning to a namespace member is forbidden. An exported instance's public fields remain mutable.
+
+Use a named import to declare variables with a specific class name. The compiler checks that class's fields, method signatures and constructor. Use `object` for a value that may hold instances of different classes. Member access on `module` or `object`, and construction through `type`, are checked by the VM. A class reference identifies its defining module and class slot. A class with the same spelling in another module has a distinct identity.
+
+### Current limits
+
+- Module specifiers use file paths.
+- Named imports keep their original names. A namespace import requires an alias.
+- Export lists, re-exports and dynamic `import()` are unsupported.
+- Only the entry module may define `main`.
 
 ## 1. Resolve
 
 `src/compiler/compiler.cpp` resolves an import relative to the importing source file and canonicalizes the path.
 
 ```text
-/project/main.src + ./math.src
+/project/main.dr + ./math.dr
              |
              v
-/project/math.src
+/project/math.dr
 ```
 
 The canonical path is the module identity. The compiler caches it, so the same file reached through multiple dependency paths becomes one source `ModuleRecord`.
@@ -54,18 +82,22 @@ The canonical path is the module identity. The compiler caches it, so the same f
 The compiler parses each module independently. It does **not** concatenate source text.
 
 ```text
-program.src
-   |----> math.src
-   |----> metrics.src ----> math.src
-   |----> timers.src
-   `----> cycle_a.src <----> cycle_b.src
+program.dr
+   |----> math.dr
+   |----> metrics.dr ----> math.dr
+   |----> timers.dr
+   `----> cycle_a.dr <----> cycle_b.dr
 ```
 
 A first pass records exported interfaces. A second pass type-checks/compiles each module using those interfaces. This permits circular dependency graphs because symbol discovery does not require module execution.
 
-## 3. Module records in SVM6 and SVM7
+## 3. Bytecode versions
 
-Classes are local to a module. If any module declares a class, the assembler writes SVM7 and includes a class table in every module, possibly empty. A table entry stores the class name, field count and ordered pairs of field names and types. Type code `C:Person` encodes an instance tag followed by the name `Person` in the binary. SVM6 omits the table and keeps its original type codes.
+SVM6 omits the class table. SVM7 includes one table per module, possibly empty. A table entry stores the class name and ordered field names and types. Type code `C:Person` names a local or imported class in the module defining the signature.
+
+SVM8 keeps the SVM7 table and adds value type codes `M` (module), `T` (class) and `O` (any class instance). Binding kind `C` identifies a class export or named class import. A namespace import uses kind `M` and the imported name `*`. The assembler selects the version automatically.
+
+SVM9 adds typed array and map records. The text codes `A:C:Player`, `K:C:Player` and `V:C:Player` describe `Player[]`, `map<int, Player>` and `map<string, Player>`. Primitive arrays keep the original codes. The binary descriptor for each new container includes the element type. The VM checks instance types against the module that created the container.
 
 The textual and binary formats contain distinct modules:
 
@@ -74,7 +106,7 @@ Module
   id
   initFunction
   mainFunction
-  classes[]   (SVM7 only)
+  classes[]   (SVM7 through SVM9)
   globals[]
   imports[]
   exports[]
@@ -86,7 +118,7 @@ Module
 
 ## 4. Link
 
-At VM load time, `linkModules()` resolves every import to an exported binding:
+At VM load time, `linkModules()` resolves namespace imports to the target module and named imports to individual exports.
 
 ```text
 main import "counter"
@@ -97,7 +129,7 @@ ImportBinding
   targetIndex  = global slot 0
 ```
 
-Names are used during link. Normal execution uses `targetModule + targetIndex`; it does not repeatedly hash the string `"counter"`.
+Named bindings use `targetModule + targetIndex` after linking. A namespace member is looked up by name in the target export table at runtime.
 
 Cross-module bytecodes include:
 
@@ -105,6 +137,9 @@ Cross-module bytecodes include:
 CALL_IMPORT
 LOAD_IMPORT_GLOBAL
 PUSH_IMPORT_FUNCTION
+PUSH_IMPORT
+GET_MEMBER
+INVOKE
 ```
 
 This is the important ESM-like idea: a static binding is established before evaluation.
@@ -169,6 +204,6 @@ struct FunctionAddress {
 };
 ```
 
-So callbacks, timers, interpreter calls and JIT dispatch can distinguish `a.src::foo` from `b.src::foo` even when both use local slot 0.
+So callbacks, timers, interpreter calls and JIT dispatch can distinguish `a.dr::foo` from `b.dr::foo` even when both use local slot 0.
 
-This is also why the event loop remains compatible with modules: timer tasks store a `FunctionAddress`, not a global flat function index.
+The timer table stores a `FunctionAddress` and captured arguments for each ID. The event queue carries the IDs.

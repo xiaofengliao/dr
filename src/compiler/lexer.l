@@ -1,4 +1,4 @@
-%option noyywrap yylineno nodefault
+%option noyywrap yylineno nodefault nounput
 
 %{
 #include "parser.tab.h"
@@ -64,6 +64,15 @@ static std::string decodeString(const char* text, int length)
 \n                             ;
 "//"[^\n]*                    ;
 
+"map"                          return MAP;
+"try"                          return TRY;
+"catch"                        return CATCH;
+"throw"                        return THROW;
+\[[ \t\r\n]*\]                 return BRACKETS;
+"as"                           return AS;
+"module"                       return MODULE;
+"type"                         return TYPE;
+"object"                       return OBJECT;
 "class"                        return CLASS;
 "new"                          return NEW;
 "this"                         return THIS;
@@ -107,7 +116,7 @@ static std::string decodeString(const char* text, int length)
     return IDENTIFIER;
 }
 
-[.(){}\[\];,=+>*/]              return yytext[0];
+[.(){}\[\];,=+<>*/]              return yytext[0];
 "-"                            return '-';
 
 .                              throw lexError(std::string("unexpected character: ") + yytext[0]);

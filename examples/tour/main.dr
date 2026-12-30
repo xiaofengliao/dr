@@ -1,0 +1,83 @@
+import { rounds, multiplier, nextRound, gain, scale, announce } from "./rules.dr";
+
+native int add(int a, int b) from "./build/libnative_test.so" symbol "native_add";
+native string greet(string name) from "./build/libnative_test.so" symbol "native_greet";
+
+class Player {
+    string name;
+    int points;
+
+    Player(string name) {
+        this.name = name;
+        this.points = 0;
+    }
+
+    Player earn(int delta) {
+        this.points = this.points + delta;
+        return this;
+    }
+
+    int score() {
+        return this.points;
+    }
+}
+
+// 没有显式构造函数，winner 初始为空引用。
+class Board {
+    Player winner;
+}
+
+Board board = new Board();
+int finalScore;
+
+int finish() {
+    print("winner: " + board.winner.name);
+    print(finalScore);
+    return 0;
+}
+
+int main() {
+    Player alice = new Player("Alice");
+    Player bob = new Player("Bob");
+    Player leader;
+    int[] raw = [1, 2, 3, 4, 5, 6];
+    double[] rates = [0.5, 1.5e0];
+    string[] labels = ["tie", "win"];
+    int[] alias = raw;
+    alias[2] = add(raw[2], 1);
+    print(raw);
+    print(greet(alice.name));
+
+    int i = 0;
+    while (6 > i) {
+        alice.earn(gain(raw[i], multiplier));
+        i = nextRound();
+    }
+    bob.earn(12).earn(8);
+
+    if (alice.score() > bob.score()) {
+        leader = alice;
+    } else {
+        leader = bob;
+    }
+    board.winner = leader;
+    finalScore = board.winner.score();
+    if (finalScore > 40) {
+        labels[1] = "big " + labels[1];
+        print(labels[1]);
+    }
+
+    // 整数除法、隐式提升、浮点除法、括号和减法。
+    print(finalScore / rounds);
+    double total = finalScore;
+    print(total / rounds);
+    rates[0] = scale((total - bob.score()), rates[0]);
+    print(rates);
+    print(labels);
+
+    // 分别把导入函数和本地函数交给事件循环。
+    setTimeout(announce, 0);
+    setTimeout(finish, 5);
+    print("main done");
+    return 0;
+}

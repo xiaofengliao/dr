@@ -1,0 +1,26 @@
+import * as counters from "./counters.dr";
+import { Counter, created, read } from "./counters.dr";
+
+type counterClass(module library) {
+    return library.Counter;
+}
+
+object create(type factory, int start) {
+    return new factory(start);
+}
+
+int main() {
+    module library = counters;
+    type factory = counterClass(library);
+    Counter a = create(factory, 10);
+    Counter b = new Counter(20);
+    Counter c = new library.Counter(30);
+    Counter d = library.makeCounter(40);
+    print(a.increment());
+    print(read(b));
+    print(c.value);
+    print(d.value);
+    print(library.created);
+    print(created);
+    return 0;
+}

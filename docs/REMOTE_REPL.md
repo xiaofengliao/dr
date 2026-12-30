@@ -48,11 +48,14 @@ A dynamically defined function is appended to the entry module and can still bec
 20
 ```
 
+The `:jit` command reports whether each function is eligible and compiled. `native_runs` counts entries into generated code, including calls that raise a division error. `guard_misses` counts calls redirected to the interpreter by argument, receiver or binding checks. Reloading the VM with `SVM_JIT_DISABLE=1` disables compilation.
+
 Debug commands:
 
 ```text
 :modules
 :heap
+:gc
 :frames
 :functions
 :natives
@@ -70,7 +73,7 @@ The console defaults to `127.0.0.1`. It has no authentication/TLS. Do not expose
 
 ## Working with classes
 
-The REPL sees classes declared in the entry module. It also accepts new classes one declaration at a time. Referenced classes must already exist, except for a self-reference.
+The REPL sees local classes, imported classes and namespace bindings in the entry module. New imports still require recompiling the entry file. With the [counter example](../examples/modules/main.dr) loaded, try `module m = counters;`, `type ctor = m.Counter;`, `Counter c = new ctor(3);` and `c.increment()` in sequence. It also accepts new classes one declaration at a time. Referenced classes must already exist, except for a self-reference.
 
 ```text
 > class Counter { int value; Counter(int n) { this.value = n; } int inc() { this.value = this.value + 1; return this.value; } }
@@ -83,4 +86,18 @@ The REPL sees classes declared in the entry module. It also accepts new classes 
 
 The REPL installs a class and its methods together. If compilation or bytecode analysis fails, correct the declaration and retry with the same class name.
 
-Use `:globals` to see instance names and `:heap` to inspect the allocation count.
+Use `:globals` to see instance names and `:heap` to inspect managed object counts.
+
+
+## Inspecting timers and containers
+
+Use `:tasks` to inspect active timers and queued callbacks. Use `:heap` for object counts, estimated bytes, collection count, cumulative objects reclaimed and the current allocation budget. Counts can include objects awaiting collection. Use `:gc` to run a full collection and see how many objects it freed. Persistent REPL globals stay reachable until reassigned. `:shutdown` cancels active timers and closes the console.
+
+```text
+> map<int, string> players;
+> players[7] = "Alice";
+> players.keys()
+[7]
+> try { print(players[9]); } catch (Error e) { print(e.message); }
+map key not found: 9
+```

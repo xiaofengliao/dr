@@ -69,7 +69,7 @@ struct CallExpr : Expr {
 };
 
 struct NewExpr : CallExpr {
-    NewExpr(std::string name, std::vector<Expr*>* args) : CallExpr(std::move(name), args) {}
+    NewExpr(Expr* target, std::vector<Expr*>* args) : CallExpr("", args, target) {}
 };
 
 struct ArrayLiteralExpr : Expr {
@@ -135,6 +135,20 @@ struct IfStmt : Stmt {
     std::unique_ptr<BlockStmt> elseBlock;
 };
 
+struct TryStmt : Stmt {
+    TryStmt(BlockStmt* body, std::string name, bool errorObject, BlockStmt* handler)
+        : body(body), name(std::move(name)), errorObject(errorObject), handler(handler) {}
+    std::unique_ptr<BlockStmt> body;
+    std::string name;
+    bool errorObject;
+    std::unique_ptr<BlockStmt> handler;
+};
+
+struct ThrowStmt : Stmt {
+    explicit ThrowStmt(Expr* value) : value(value) {}
+    std::unique_ptr<Expr> value;
+};
+
 struct ReturnStmt : Stmt {
     explicit ReturnStmt(Expr* value) : value(value) {}
     std::unique_ptr<Expr> value;
@@ -168,6 +182,7 @@ struct ImportDecl : TopLevelDecl {
         delete names;
     }
 
+    bool namespaceImport = false;
     std::vector<std::string> names;
     std::string source;
 };

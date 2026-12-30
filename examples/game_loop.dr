@@ -1,0 +1,45 @@
+class Player {
+    string name;
+    int hp;
+    int timer;
+
+    Player(string name) {
+        this.name = name;
+        this.hp = 8;
+    }
+
+    int recover(int amount) {
+        this.hp = this.hp + amount;
+        print(this.name);
+        print(this.hp);
+        if (this.hp > 9) {
+            clearInterval(this.timer);
+        }
+        return this.hp;
+    }
+}
+
+map<int, Player> online;
+Player[] party;
+
+Player findPlayer(int id) {
+    if (online.has(id)) {
+        return online[id];
+    }
+    throw "player offline";
+}
+
+int main() {
+    Player alice = new Player("Alice");
+    online[42] = alice;
+    party.push(alice);
+
+    try {
+        print(findPlayer(99).name);
+    } catch (Error e) {
+        print(e.message);
+    }
+
+    alice.timer = setInterval(party[0].recover, 5, 1);
+    return 0;
+}

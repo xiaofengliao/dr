@@ -1,4 +1,4 @@
-import { counter, bump_counter } from "./math.src";
+import { counter, bump_counter } from "./math.dr";
 
 export int read_counter()
 {

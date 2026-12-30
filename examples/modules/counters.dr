@@ -1,0 +1,23 @@
+export int created = 0;
+
+export class Counter {
+    int value;
+
+    Counter(int start) {
+        this.value = start;
+        created = created + 1;
+    }
+
+    int increment() {
+        this.value = this.value + 1;
+        return this.value;
+    }
+}
+
+export Counter makeCounter(int start) {
+    return new Counter(start);
+}
+
+export int read(Counter counter) {
+    return counter.value;
+}

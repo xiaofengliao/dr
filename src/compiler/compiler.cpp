@@ -16,6 +16,7 @@ struct ExportInfo {
     BindingKind kind = BindingKind::FUNCTION;
     ValueType type = ValueType::INT;
     std::vector<ValueType> parameterTypes;
+    std::shared_ptr<ClassInterface> classInfo = nullptr;
 };
 
 struct SourceModule {
@@ -111,6 +112,19 @@ static std::unordered_map<std::string, ExportInfo> buildModuleInterface(const So
     std::unordered_set<std::string> topLevelNames;
 
     for (const auto& declaration : module.ast->declarations) {
+        if (const auto* cls = dynamic_cast<const ClassDecl*>(declaration.get())) {
+            if (!cls->exported) continue;
+            auto info = std::make_shared<ClassInterface>();
+            info->layout = cls->layout;
+            for (const auto& method : cls->methods) {
+                auto& signature = info->methods[method->name];
+                signature.returnType = method->returnType;
+                for (const auto& parameter : method->parameters) signature.parameters.push_back(parameter.type);
+            }
+            result[cls->layout.name] = {BindingKind::CLASS, ValueType::CLASS, {}, std::move(info)};
+            continue;
+        }
+
         if (const auto* function = dynamic_cast<const FunctionDecl*>(declaration.get())) {
             if (!topLevelNames.insert(function->name).second) {
                 throw std::runtime_error(module.id + ": duplicate top-level name: " + function->name);
@@ -168,7 +182,7 @@ static std::unordered_map<std::string, ExportInfo> buildModuleInterface(const So
 int main(int argc, char* argv[])
 {
     if (argc != 3) {
-        std::cerr << "usage: " << argv[0] << " entry.src output.bytecode\n";
+        std::cerr << "usage: " << argv[0] << " entry.dr output.bytecode\n";
         return 1;
     }
 
@@ -203,6 +217,11 @@ int main(int argc, char* argv[])
                 const auto& targetInterface = interfaces[targetIndex];
 
                 for (const std::string& name : import->names) {
+                    if (import->namespaceImport) {
+                        environment.imports.push_back({name, targetId, "*", importIndex++,
+                            BindingKind::MODULE, ValueType::MODULE, {}});
+                        continue;
+                    }
                     auto found = targetInterface.find(name);
 
                     if (found == targetInterface.end()) {
@@ -215,6 +234,7 @@ int main(int argc, char* argv[])
                     symbol.importedName = name;
                     symbol.importIndex = importIndex++;
                     symbol.kind = found->second.kind;
+                    symbol.classInfo = found->second.classInfo;
                     symbol.type = found->second.type;
                     symbol.parameterTypes = found->second.parameterTypes;
                     environment.imports.push_back(std::move(symbol));

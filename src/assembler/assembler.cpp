@@ -15,12 +15,6 @@ enum class NativeType : uint8_t {
     STRING = 3
 };
 
-enum class BindingKind : uint8_t {
-    FUNCTION = 1,
-    NATIVE = 2,
-    GLOBAL = 3
-};
-
 struct Instruction {
     OpCode opcode;
     int32_t intOperand = 0;
@@ -85,9 +79,13 @@ static bool hasIntOperand(OpCode opcode)
     case OpCode::PUSH:
     case OpCode::LOAD:
     case OpCode::STORE:
+    case OpCode::TRY_BEGIN:
     case OpCode::JMP:
     case OpCode::JMP_IF_FALSE:
     case OpCode::CALL:
+    case OpCode::PUSH_CLASS:
+    case OpCode::PUSH_IMPORT:
+    case OpCode::CONSTRUCT:
     case OpCode::CHECK_RECEIVER:
     case OpCode::NEW_OBJECT:
     case OpCode::GET_FIELD:
@@ -106,19 +104,6 @@ static bool hasIntOperand(OpCode opcode)
     }
 }
 
-static ValueType parseValueType(const std::string& text, int line)
-{
-    if (text == "I") return ValueType::INT;
-    if (text == "D") return ValueType::DOUBLE;
-    if (text == "S") return ValueType::STRING;
-    if (text == "IA") return ValueType::INT_ARRAY;
-    if (text == "DA") return ValueType::DOUBLE_ARRAY;
-    if (text == "SA") return ValueType::STRING_ARRAY;
-    if (text == "F") return ValueType::FUNCTION;
-    if (text.size() > 2 && text.compare(0, 2, "C:") == 0) return ValueType(text.substr(2));
-    throw std::runtime_error("line " + std::to_string(line) + ": invalid runtime type: " + text);
-}
-
 static NativeType parseNativeType(const std::string& text, int line)
 {
     if (text == "I") return NativeType::INT;
@@ -131,6 +116,8 @@ static BindingKind parseBindingKind(const std::string& text, int line)
 {
     if (text == "F") return BindingKind::FUNCTION;
     if (text == "N") return BindingKind::NATIVE;
+    if (text == "C") return BindingKind::CLASS;
+    if (text == "M") return BindingKind::MODULE;
     if (text == "G") return BindingKind::GLOBAL;
     throw std::runtime_error("line " + std::to_string(line) + ": invalid binding kind: " + text);
 }
@@ -331,7 +318,10 @@ static Program parseProgram(const std::string& filename)
         Instruction instruction;
         instruction.opcode = parseOpcode(word);
 
-        if (instruction.opcode == OpCode::PUSH_STRING) {
+        if (hasStringOperand(instruction.opcode)) {
+            if (hasCountAndString(instruction.opcode) && !(stream >> instruction.intOperand)) {
+                throw std::runtime_error("line " + std::to_string(lineNumber) + ": missing argument count");
+            }
             if (!(stream >> std::quoted(instruction.stringOperand))) {
                 throw std::runtime_error("line " + std::to_string(lineNumber) + ": invalid string operand");
             }
@@ -389,6 +379,7 @@ static void writeType(std::ofstream& out, const ValueType& type)
 {
     writeValue(out, type.kind);
     if (type.kind == ValueType::INSTANCE) writeString(out, type.className);
+    if (type.kind == ValueType::ARRAY || type.isMap()) writeType(out, type.elementType());
 }
 
 static void writeProgram(const Program& program, const std::string& filename)
@@ -399,11 +390,32 @@ static void writeProgram(const Program& program, const std::string& filename)
         throw std::runtime_error("cannot create binary file: " + filename);
     }
 
+    bool extended = false;
+    bool svm9 = false;
+    auto checkType = [&](const ValueType& type) {
+        if (type.kind > ValueType::INSTANCE) extended = true;
+        if (type.kind > ValueType::OBJECT) svm9 = true;
+    };
     bool hasClasses = false;
     for (const Module& module : program.modules) {
         if (!module.classes.empty()) hasClasses = true;
+        for (const auto& binding : module.imports) if (binding.kind > BindingKind::GLOBAL) extended = true;
+        for (const auto& binding : module.exports) if (binding.kind > BindingKind::GLOBAL) extended = true;
+        for (const auto& global : module.globals) checkType(global.type);
+        for (const auto& layout : module.classes) {
+            for (const auto& field : layout.fields) checkType(field.type);
+        }
+        for (const auto& function : module.functions) {
+            checkType(function.returnType);
+            for (const auto& type : function.parameterTypes) checkType(type);
+            for (const auto& ins : function.instructions) {
+                if (ins.opcode > OpCode::CHECK_RECEIVER) extended = true;
+                if (ins.opcode > OpCode::SET_DYNAMIC_INDEX) svm9 = true;
+            }
+        }
     }
-    out.write(hasClasses ? "SVM7" : "SVM6", 4);
+    hasClasses |= extended;
+    out.write(svm9 ? "SVM9" : extended ? "SVM8" : hasClasses ? "SVM7" : "SVM6", 4);
     uint32_t moduleCount = static_cast<uint32_t>(program.modules.size());
     writeValue(out, moduleCount);
     writeValue(out, program.entryModule);
@@ -488,7 +500,8 @@ static void writeProgram(const Program& program, const std::string& filename)
             for (const Instruction& instruction : function.instructions) {
                 writeValue(out, instruction.opcode);
 
-                if (instruction.opcode == OpCode::PUSH_STRING) {
+                if (hasStringOperand(instruction.opcode)) {
+                    if (hasCountAndString(instruction.opcode)) writeValue(out, instruction.intOperand);
                     writeString(out, instruction.stringOperand);
                 }
                 else if (instruction.opcode == OpCode::PUSH_DOUBLE) {
