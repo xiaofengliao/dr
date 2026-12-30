@@ -1,347 +1,108 @@
 # The dr programming language
 
-The official name of the language is **dr**, written in lowercase. This repository contains the dr compiler, the assembler and **SimpleVM**, a C++ virtual machine for running dr programs.
+**English** · [简体中文](README.zh-CN.md)　|　[Quick start](#quick-start) · [Language guide](docs/LANGUAGE.md) · [Examples](#examples) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](#contributing)
 
-The compiler translates dr source files (`.dr`) into text bytecode (`.s`). The assembler writes a binary package (`.b`) for SimpleVM. The assembler chooses **SVM9** for typed containers, enhanced timers, exception handlers and explicit garbage collection, **SVM8** for module and class values or class exports, **SVM7** for basic classes and **SVM6** for older programs.
+![dr toolchain — the compiler reads .dr files, the assembler packages .s instructions, and SimpleVM runs .b bytecode](docs/toolchain.svg)
 
-dr supports [module and class values](#module-and-class-values), [classes and fields](#classes-and-fields), [constructors and methods](#constructors-and-methods), numeric and string operations, arrays, native functions and timers.
+**dr** is a statically typed programming language for event-driven programs. Write game rules in dr, keep state in objects, and call native libraries for services such as networking and storage.
 
-## Project layout
+This repository contains the **dr compiler**, **bytecode assembler**, and **SimpleVM**, a C++17 runtime. You can read the instructions the compiler emits, run them in the interpreter, and watch hot numeric methods compile to x86-64 machine code.
 
-| Directory | Contents |
-| --- | --- |
-| `src/compiler/` | Compiler driver, AST, Flex/Bison grammar, frontend and code generator shared with the REPL |
-| `src/assembler/` | Text bytecode assembler |
-| `src/vm/` | Interpreter, JIT, FFI, event loop and REPL |
-| `examples/` | Sample modules, native library source and REPL demo |
-| `tests/` | Hand-written runtime tests and expected sample output |
-| `docs/` | [Architecture](docs/ARCHITECTURE.md), [modules](docs/MODULES.md) and [remote REPL](docs/REMOTE_REPL.md) |
-| `build/` | Generated files, objects, executables, shared library and bytecode. Removed by `make clean`. |
+## Quick start
 
-## Dependencies
-
-Ubuntu/Debian-style packages:
+Build on **Linux x86-64** with GNU Make 4.3 or newer. On Debian or Ubuntu, install the build tools and development libraries first.
 
 ```bash
-sudo apt install build-essential bison flex libffi-dev libuv1-dev libasmjit-dev
-```
-
-The build uses GNU Make 4.3 or newer for grouped Bison outputs. The JIT targets x86-64.
-
-## Build and run
-
-Run the commands from the repository root. The sample loads `./build/libnative_test.so` relative to the working directory.
-
-```bash
-make clean
-make
+sudo apt install git build-essential flex bison libasmjit-dev libffi-dev libuv1-dev
+git clone https://github.com/xiaofengliao/simple_virtual_machine.git
+cd simple_virtual_machine
+make -j4
 make run
 ```
 
-`examples/program.dr` is the entry module. The compiler recursively discovers its imports:
+`make run` compiles [examples/program.dr](examples/program.dr) and its imports into a single package. The demo calls a native library and schedules two timers. The last lines of [standard output](tests/expected_output.txt) show when the callbacks run.
 
 ```text
-program.dr
-  -> math.dr
-  -> metrics.dr -> math.dr
-  -> native_api.dr
-  -> timers.dr
-  -> cycle_a.dr <-> cycle_b.dr
+== event loop ==
+sync start
+sync end
+fast timer
+slow timer
 ```
 
-This example builds a single SVM6 package that preserves the individual modules.
+JIT diagnostics go to standard error. Run commands from the repository root so the demo can load `./build/libnative_test.so`.
 
-Compare stdout with [tests/expected_output.txt](tests/expected_output.txt).
+## Your first dr program
 
-To run the same steps manually after `make` (with JIT tracing enabled):
+Save this as `countdown.dr` in the repository root. Each tick schedules the next call on the same object.
 
-```bash
-./build/compiler examples/program.dr build/program.s
-./build/assembler build/program.s build/program.b
-SVM_JIT_TRACE=1 ./build/vm build/program.b
-```
+```dr
+class Countdown {
+    int remaining;
 
-The sample repeatedly calls imported `math.dr::hot_mul`, so after the hot threshold you should see a stderr line similar to:
-
-```text
-[jit] compiled .../math.dr::hot_mul after 5 calls
-```
-
-## Numeric JIT
-
-On x86-64 the VM starts compiling eligible functions at the fifth call. The [player example](examples/jit.dr) combines integer and double arithmetic, live globals, a branch, and writes to the current player's health. Two players use the same compiled method. A division by zero reaches the caller's dr exception handler.
-
-```bash
-./build/compiler examples/jit.dr build/jit.s
-./build/assembler build/jit.s build/jit.b
-SVM_JIT_TRACE=1 ./build/vm build/jit.b
-SVM_JIT_DISABLE=1 ./build/vm build/jit.b
-make jit-tests
-```
-
-Both modes print `45`, `82`, `double division by zero` and `7`. The trace goes to stderr. In the REPL, `:jit` shows how many calls entered machine code and how many failed an entry check.
-
-Compilation covers numeric leaf functions, including methods on a known receiver. A function that allocates objects, calls another function, accesses containers or installs an exception handler runs in the interpreter. Its callees can still compile independently. See [JIT architecture](docs/ARCHITECTURE.md#numeric-jit) and the [benchmark instructions](tests/README.md#jit).
-
-## Classes and fields
-
-Declare a class at module scope. The fields are public and have fixed types.
-
-```text
-class Person {
-    string name;
-    int age;
-}
-
-int main() {
-    Person p = new Person();
-    p.name = "Alice";
-    p.age = 18;
-    Person alias = p;
-    alias.age = alias.age + 1;
-    print(p.age); // 19
-    return 0;
-}
-```
-
-Each `new Person()` allocates a distinct instance. Assignment, arguments and return values copy the reference. Two classes with identical fields still have different types.
-
-| Field type | Initial value |
-| --- | --- |
-| `int`, `double` | Zero |
-| `string` | Empty string |
-| `int[]`, `double[]`, `string[]` | Fresh empty array |
-| Another class or the same class | Null reference |
-
-Class variables declared without an initializer also start as null references. Assign an instance before accessing fields. Dereferencing a null reference raises a VM error. There is no `null` literal yet.
-
-Classes are private by default. Use `export class` to make a class available to importers and to name it in exported signatures. Native calls accept only `int`, `double` and `string`. Inheritance is unsupported. Arrays and maps can hold instances.
-
-Run [the example](examples/classes.dr) and the class tests from the project root after `make`.
-
-```bash
-./build/compiler examples/classes.dr build/classes.s
-./build/assembler build/classes.s build/classes.b
-./build/vm build/classes.b
-make class-tests
-```
-
-## Constructors and methods
-
-```text
-class Person {
-    string name;
-    int age;
-
-    Person(string name, int age) {
-        this.name = name;
-        this.age = age;
-    }
-
-    int grow() {
-        this.age = this.age + 1;
-        return this.age;
+    int tick() {
+        print(this.remaining);
+        this.remaining = this.remaining - 1;
+        if (this.remaining > 0) {
+            setTimeout(this.tick, 1000);
+        }
+        return this.remaining;
     }
 }
 
 int main() {
-    Person p = new Person("Alice", 18);
-    print(p.grow()); // 19
+    Countdown clock = new Countdown();
+    clock.remaining = 3;
+    clock.tick();
     return 0;
 }
 ```
 
-- A constructor has the class name and no return type. Fields receive their defaults before the constructor runs. The constructor returns the new instance implicitly. If omitted, the class has a zero-argument default constructor.
-- Each instance method declares a return type and returns a value. Use `this.age` for a field and `this.grow()` for a method on the current instance. You can mutate its fields or return `this` for chaining. Reassigning `this` is an error.
-- Calls on explicitly named instance types are checked at compile time. Names must be unique within a class, including field and method names. Each class may define one constructor. Overloading and static methods are not supported.
-- Calling a method on a null reference raises a VM error, even if the method does not read any fields.
-
-Run [the complete example](examples/methods.dr) after `make`.
-
 ```bash
-./build/compiler examples/methods.dr build/methods.s
-./build/assembler build/methods.s build/methods.b
-./build/vm build/methods.b
+./build/compiler countdown.dr build/countdown.s
+./build/assembler build/countdown.s build/countdown.b
+./build/vm build/countdown.b
 ```
 
-## Module and class values
+The program prints `3` immediately. By the time it prints `2` and `1` at one-second intervals, `main` has returned. Each pending timer keeps the `Countdown` instance reachable. After the last tick, the event loop has no work left and the process exits.
 
-The [counter library](examples/modules/counters.dr) exports a class, a live count and two functions. Its [entry module](examples/modules/main.dr) uses both import forms.
+## Examples
 
-```dr
-import * as counters from "./counters.dr";
-import { Counter } from "./counters.dr";
+To run another example, replace `countdown.dr` in the compiler command with any entry file below. The assembler and VM commands stay the same.
 
-object create(type factory, int start) {
-    return new factory(start);
-}
-
-int main() {
-    module lib = counters;
-    type factory = lib.Counter;
-    Counter a = create(factory, 10);
-    Counter b = new Counter(20);
-    object c = new lib.Counter(30);
-    print(a.increment());  // 11
-    print(lib.created);   // 3
-    return 0;
-}
-```
-
-| dr type | Value | Example |
-| --- | --- | --- |
-| `module` | Read-only view of a module's exports | `module lib = counters;` |
-| `type` | A class that can be passed to `new` | `type factory = Counter;` |
-| `object` | An instance of any dr class | `object x = new factory(7);` |
-| `Counter` | An instance of this specific imported class | `Counter y = x;` |
-
-These references can be stored in globals, locals and fields, passed as arguments and returned from functions. They default to null. Use `new (choose())(7)` if a function returns the class to construct. The VM checks the defining module and class when assigning an `object` to a named type. Two imports of one file share its initialized globals.
-
-Run the complete example, which creates four counters and prints `11`, `20`, `30`, `40`, `4`, `4`.
-
-```bash
-./build/compiler examples/modules/main.dr build/values.s
-./build/assembler build/values.s build/values.b
-./build/vm build/values.b
-```
-
-## Dynamic containers, timers and exceptions
-
-[game_loop.dr](examples/game_loop.dr) stores the same player in a party and an online registry. It catches a missing player, then schedules a method that restores health and cancels its own timer.
-
-```bash
-make
-./build/compiler examples/game_loop.dr build/game_loop.s
-./build/assembler build/game_loop.s build/game_loop.b
-./build/vm build/game_loop.b
-make game-tests
-```
-
-### Containers
-
-```dr
-Player[] party = [];
-map<int, Player> online;
-party.push(new Player("Alice"));
-online[42] = party[0];
-if (online.has(42)) {
-    print(online[42].name);
-}
-```
-
-An uninitialized container declaration creates a fresh empty container. Assignment and argument passing share it. Both container types support indexed reads and writes, `.length` and `.clear()`. Clearing returns the previous entry count.
-
-| Operation | Result |
+| Entry file | What to look for |
 | --- | --- |
-| `party.push(p)` | New length |
-| `party.pop()` | Removed last element |
-| `party.remove(i)` | Removed element, with following elements shifted left |
-| `online.has(key)` | 1 for an existing key, otherwise 0 |
-| `online.remove(key)` | 1 for a removed key, otherwise 0 |
-| `online.keys()` | Independent array of keys in ascending order |
+| [examples/modules/main.dr](examples/modules/main.dr) | Pass a class to a factory. Two imports share the same live counter. |
+| [examples/game_loop.dr](examples/game_loop.dr) | Find a player in a map, handle an offline player, and stop a healing timer at full health. |
+| [examples/gc.dr](examples/gc.dr) | Remove one registry entry to reclaim a player, a room, and an array that reference each other. |
+| [examples/jit.dr](examples/jit.dr) | Two players share a compiled method. A dr handler catches division by zero in native code. |
+| [examples/tour/main.dr](examples/tour/main.dr) | Follow six rounds of scoring from source to heap objects in the [walkthrough](examples/tour/README.md) (中文). |
 
-Map keys are `int` or `string`. Array elements and map values may be numbers, strings, instances, class values or module values. Nested container types are unsupported. Invalid indices, missing keys and popping an empty array raise catchable errors.
+## Inside SimpleVM
 
-### Timers
+- **Modules and types.** Imports share initialized state. A `module` exposes live exports, a `type` holds a class, and `new` creates an independent instance. See [modules and linking](docs/MODULES.md).
+- **Memory.** A tracing mark-and-sweep collector reclaims unreachable strings, instances, arrays, and maps, including cycles. Collection pauses the VM thread. See [heap and GC](docs/ARCHITECTURE.md#heap).
+- **Execution.** The interpreter starts each program. From the fifth call, eligible numeric leaf functions can run as machine code. Failed entry checks fall back to the interpreter. See [numeric JIT](docs/ARCHITECTURE.md#numeric-jit).
+- **Native extensions.** dr calls C ABI functions through libffi. Compare the [dr declarations](examples/native_api.dr) with the [C++ implementation](examples/native_test.cpp).
 
-```dr
-int id = setInterval(player.recover, 1000, 2);
-setTimeout(announce, 500, "Welcome");
-clearInterval(id);
-```
+**Server use.** The runtime is experimental. libuv dispatches work on a single VM thread. A blocking native call or an infinite loop stalls every callback. Keep I/O nonblocking and handle errors inside recurring callbacks. An uncaught error cancels that timer, which can leave the process with no work.
 
-Delays are integer milliseconds. A timeout permits zero and an interval requires a positive delay. Both return a positive ID. Use `clearTimeout(id)` or `clearInterval(id)` to cancel. Either returns 1 on success and 0 if already cancelled or finished. Functions and bound instance methods accept arguments after the delay. Arguments are evaluated once at registration. References, including the receiver, continue to point to the same objects. An uncaught callback error is reported and stops that timer. Other tasks continue running.
+### Inspect a running program
 
-### Exceptions
+Run `make repl`, then connect from a second terminal with `telnet 127.0.0.1 9000`. The console evaluates dr in the demo's entry module. Try `counter` to read an imported global, `:heap` to inspect allocations, `:jit` to inspect compiled functions, and `:shutdown` to stop the VM.
 
-```dr
-try {
-    if (party.length > 5) { throw "party is full"; }
-    print(online[42].name);
-} catch (Error e) {
-    print(e.message);
-}
-```
+The [debug console](docs/REMOTE_REPL.md) allows code execution without authentication or encryption. Keep it on loopback.
 
-Use `catch (string message)` to receive the message directly. A catch binding is local to its block. Both forms support rethrowing with `throw`. The nearest active handler catches explicit throws and VM runtime errors across dr calls. A handler does not roll back mutations. An error escaping startup or `main` terminates the program. There is no `finally` clause or custom exception hierarchy.
+## Contributing
 
-## Garbage collection
+Start with the [architecture overview](docs/ARCHITECTURE.md) or the [runtime class diagram](docs/VM_CLASSES.md) (中文). Follow a change through the [grammar](src/compiler/parser.y), [code generator](src/compiler/codegen.cpp), [bytecode definitions](src/bytecode.h), [assembler](src/assembler/assembler.cpp), and [VM](src/vm/vm.cpp).
 
-SimpleVM automatically reclaims unreachable strings, instances, arrays and maps, including cycles. The first collection runs after about 256 KiB of managed allocations. All supported bytecode versions benefit from automatic collection. In dr, `gc()` requests a full collection and returns the number of objects it reclaimed. The REPL exposes `:heap` for statistics and `:gc` for a manual collection.
-
-The [GC example](examples/gc.dr) links a player to a room whose party array points back to the player. It prints `0`, `10`, `3`, `0`. Removing the last registry entry makes all three objects collectible. The registry remains reachable.
+For a bug report, include a minimal `.dr` file, the command you ran, and the expected and actual output. For a behavior change, add a regression case and run the relevant [test suites](tests/README.md).
 
 ```bash
-make
-./build/compiler examples/gc.dr build/gc.s
-./build/assembler build/gc.s build/gc.b
-SVM_GC_TRACE=1 ./build/vm build/gc.b
-make gc-tests
+make all build/program.b
+make class-tests game-tests gc-tests jit-tests runtime-tests
+./build/vm build/program.b | diff -u tests/expected_output.txt -
 ```
 
-A collection pauses the VM thread. See [heap and GC](docs/ARCHITECTURE.md#heap) for root lifetimes, memory estimates and stress testing.
-
-## Remote REPL
-
-```bash
-make repl
-```
-
-Then in another terminal:
-
-```bash
-telnet 127.0.0.1 9000
-```
-
-See the [REPL guide](docs/REMOTE_REPL.md) and [demo commands](examples/repl_demo.txt).
-
-## Modules in dr
-
-```text
-// math.dr
-export int counter = 1;
-
-export int mul(int a, int b)
-{
-    return a * b;
-}
-```
-
-```text
-// program.dr
-import { counter, mul } from "./math.dr";
-```
-
-Read [the module guide](docs/MODULES.md) before studying the implementation. The important path is:
-
-```text
-src/compiler/compiler.cpp
-  resolve/cache/build interfaces
-      -> src/compiler/codegen.cpp
-         emit module-local bytecode + imports/exports
-      -> src/assembler/assembler.cpp
-         serialize SVM6 through SVM9 ModuleRecords
-      -> src/vm/vm.cpp
-         load -> linkModules() -> evaluateModule()
-```
-
-## Numeric rules in dr
-
-```text
-6 * 7       -> 42        (int)
-7 / 2       -> 3         (int division)
-7.0 / 2     -> 3.5       (double)
-2.5 * 4     -> 10        (double)
-```
-
-`int -> double` is the only implicit numeric conversion. Array literals deliberately require one exact element type, e.g. `[1.0, 2.0]` for `double[]`.
-
-## Runtime-only tests
-
-The `tests/` directory contains hand-written SVM6 bytecode that bypasses Flex/Bison. This is useful for studying/testing assembler + linker + VM independently.
-
-```bash
-make runtime-tests
-```
-
-See [tests/README.md](tests/README.md) for individual commands and expected output.
+See the [JIT benchmark](tests/README.md#jit) for a reproducible comparison with the interpreter.
