@@ -1,5 +1,9 @@
 # SimpleVM tests
 
+## Six-round tour
+
+Run `make tour` to follow the [dr walkthrough](../examples/tour/README.md) with JIT and GC tracing. `make tour-tests` compares [the expected output](tour_expected.txt) across the default VM, interpreter-only mode and GC stress mode. The normal run also checks the SVM9 header, three compiled functions and both collections. The [offline replay](../examples/tour/replay.html) records one execution and does not change when tests run.
+
 ## JIT
 
 Run `make jit-tests` to compare stdout from interpreted and JIT-enabled runs of identical bytecode. The tests also check compilation traces, class and global state, integer overflow, floating-point edge cases, exception propagation, initialization guards, timer isolation and interpreter fallback. Set `DR_VM` to test an alternate VM binary.

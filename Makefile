@@ -5,7 +5,7 @@ VM_LIBS = -lasmjit -lffi -luv -pthread -ldl
 
 COMMON_OBJECTS = build/frontend.o build/codegen.o build/parser.tab.o build/lexer.yy.o
 
-.PHONY: jit-tests gc-tests game-tests class-tests all compiler assembler vm libnative_test.so run repl runtime-tests clean
+.PHONY: tour tour-tests jit-tests gc-tests game-tests class-tests all compiler assembler vm libnative_test.so run repl runtime-tests clean
 all: compiler assembler vm libnative_test.so
 
 compiler: build/compiler
@@ -53,6 +53,19 @@ run: all build/program.b
 
 repl: all build/program.b
 	SVM_JIT_TRACE=1 ./build/vm build/program.b --repl 9000
+
+build/tour/main.s: build/compiler examples/tour/main.dr examples/tour/rules.dr
+	mkdir -p build/tour
+	$< examples/tour/main.dr $@
+
+build/tour/main.b: build/assembler build/tour/main.s
+	$< build/tour/main.s $@
+
+tour: all build/tour/main.b
+	SVM_JIT_TRACE=1 SVM_GC_TRACE=1 ./build/vm build/tour/main.b
+
+tour-tests: all build/tour/main.b
+	sh tests/tour.sh
 
 jit-tests: compiler assembler vm
 	sh tests/jit.sh

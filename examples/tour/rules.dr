@@ -1,13 +1,32 @@
-// 计数器属于这个模块。入口模块每次读取的都是同一个槽位。
+// 两种导入方式共享这两个全局槽。
 export int rounds;
 export int multiplier = 2;
+
+export class Player {
+    string name;
+    int points;
+    Player rival;
+
+    Player(string name) {
+        this.name = name;
+        this.points = 0;
+    }
+
+    Player earn(int delta) {
+        this.points = this.points + delta;
+        return this;
+    }
+
+    int score() {
+        return this.points;
+    }
+}
 
 export int nextRound() {
     rounds = rounds + 1;
     return rounds;
 }
 
-// 只有整数运算，重复调用可触发 JIT。
 export int gain(int raw, int factor) {
     return raw * factor;
 }

@@ -1,83 +1,133 @@
-import { rounds, multiplier, nextRound, gain, scale, announce } from "./rules.dr";
+import * as rules from "./rules.dr";
+import { Player, rounds, multiplier, nextRound, gain, scale, announce } from "./rules.dr";
 
 native int add(int a, int b) from "./build/libnative_test.so" symbol "native_add";
 native string greet(string name) from "./build/libnative_test.so" symbol "native_greet";
 
-class Player {
-    string name;
-    int points;
-
-    Player(string name) {
-        this.name = name;
-        this.points = 0;
-    }
-
-    Player earn(int delta) {
-        this.points = this.points + delta;
-        return this;
-    }
-
-    int score() {
-        return this.points;
-    }
-}
-
-// 没有显式构造函数，winner 初始为空引用。
-class Board {
-    Player winner;
-}
-
-Board board = new Board();
+// 赛季记录只保存姓名和分数，比赛结束后不需要保留玩家对象。
+map<string, int> scores;
 int finalScore;
 
+type playerClass(module lib) {
+    return lib.Player;
+}
+
 int finish() {
-    print("winner: " + board.winner.name);
-    print(finalScore);
+    print(gc());
+    print(scores);
     return 0;
 }
 
+class Board {
+    type factory;
+    map<int, Player> online;
+    Player winner;
+    int timer;
+    int ticks;
+
+    object create(string name) {
+        return new this.factory(name);
+    }
+
+    Player find(int id) {
+        if (this.online.has(id)) {
+            return this.online[id];
+        }
+        throw "player offline";
+    }
+
+    // 两次回调共享 this。第一次清走比赛中的临时对象，第二次撤销定时器。
+    int publish(int limit) {
+        this.ticks = this.ticks + 1;
+        if (limit > this.ticks) {
+            print("winner: " + this.winner.name);
+            gc();
+        } else {
+            print(this.winner.score());
+            clearInterval(this.timer);
+            setTimeout(finish, 0);
+        }
+        return this.ticks;
+    }
+}
+
 int main() {
-    Player alice = new Player("Alice");
-    Player bob = new Player("Bob");
-    Player leader;
+    Board board = new Board();
+    board.factory = Player;
+    object first = board.create("Alice");
+    Player alice = first;
+    Player bob = new (playerClass(rules))("Bob");
+    alice.rival = bob;
+    bob.rival = alice;
+    board.online[2] = bob;
+    board.online[1] = alice;
+
+    // 顺序表决定出场顺序，字典按编号查人。
+    Player[] lineup = [];
+    lineup.push(board.find(1));
+    lineup.push(board.find(2));
+    try {
+        lineup.push(board.find(99));
+    } catch (Error e) {
+        print(e.message);
+    }
+
     int[] raw = [1, 2, 3, 4, 5, 6];
-    double[] rates = [0.5, 1.5e0];
-    string[] labels = ["tie", "win"];
     int[] alias = raw;
     alias[2] = add(raw[2], 1);
     print(raw);
     print(greet(alice.name));
 
     int i = 0;
-    while (6 > i) {
-        alice.earn(gain(raw[i], multiplier));
+    while (raw.length > i) {
+        lineup[0].earn(gain(raw[i], multiplier));
+        scores[alice.name] = alice.score();
         i = nextRound();
     }
-    bob.earn(12).earn(8);
+    lineup[1].earn(12).earn(8);
+    scores[bob.name] = bob.score();
 
+    Player leader;
     if (alice.score() > bob.score()) {
         leader = alice;
     } else {
         leader = bob;
     }
     board.winner = leader;
-    finalScore = board.winner.score();
+    finalScore = leader.score();
+    string[] labels = ["tie", "win"];
     if (finalScore > 40) {
         labels[1] = "big " + labels[1];
         print(labels[1]);
     }
 
-    // 整数除法、隐式提升、浮点除法、括号和减法。
+    // rounds 和 rules.rounds 读取同一槽。先做整数除法，再做浮点除法。
     print(finalScore / rounds);
     double total = finalScore;
-    print(total / rounds);
-    rates[0] = scale((total - bob.score()), rates[0]);
+    print(total / rules.rounds);
+    double[] rates = [0.5, 1.5e0];
+    rates[0] = scale((total - leader.rival.score()), rates[0]);
     print(rates);
     print(labels);
 
-    // 分别把导入函数和本地函数交给事件循环。
+    // 退场后，两个玩家仍通过 rival 互相引用。
+    int[] ids = board.online.keys();
+    board.online.remove(2);
+    board.online.clear();
+    print(ids); // keys() 返回独立的有序快照。
+    lineup.remove(0);
+    lineup.pop();
+    try {
+        lineup.pop();
+    } catch (string message) {
+        print(message);
+    }
+
+    // 把原定一秒后的播报提前到事件循环的下一轮。
+    int delayed = setTimeout(announce, 1000);
+    clearTimeout(delayed);
     setTimeout(announce, 0);
-    setTimeout(finish, 5);
+    board.timer = setInterval(board.publish, 5, 2);
     print("main done");
     return 0;
 }

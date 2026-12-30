@@ -1,0 +1,17 @@
+player offline
+[1, 2, 4, 4, 5, 6]
+native hello, Alice
+big win
+7
+7.33333333333333
+[12, 1.5]
+[tie, big win]
+[1, 2]
+pop from empty array
+main done
+rounds
+6
+winner: Alice
+44
+6
+{Alice: 44, Bob: 20}
