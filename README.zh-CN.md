@@ -14,8 +14,8 @@
 
 ```bash
 sudo apt install git build-essential flex bison libasmjit-dev libffi-dev libuv1-dev
-git clone https://github.com/xiaofengliao/simple_virtual_machine.git
-cd simple_virtual_machine
+git clone https://github.com/xiaofengliao/dr.git
+cd dr
 make -j4
 make run
 ```
